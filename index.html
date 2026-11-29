@@ -360,7 +360,7 @@ function workerList(former){
   }
   return workers.map(w=>`<div class="item between"><div><strong><bdi class="pill">${employeeNumber(w)}</bdi> ${esc(w.name)}</strong>
     <div class="muted">${former?'تاريخ الإنهاء: '+esc(dateDMY(w.endDate)):esc(w.job||'عامل')+(w.delivery?(fixedDeliverySalary(w)?' · راتب شهري ثابت '+fmt(w.salary):' · الحساب حسب الطلبات'):' · راتب شهري '+fmt(w.salary))}</div>
-    ${tab==='workers'?`<div class="worker-list-payroll">باقي الراتب (<bdi>${period.slice(5,7)}/${period.slice(0,4)}</bdi>): <strong><bdi>${fmt(calc(w).remaining)}</bdi></strong></div>`:''}
+    <div class="worker-list-payroll">${deliveryByOrders(w)?'صافي الراتب للدورة الحالية':w.delivery?'صافي الراتب لهذا الشهر':'باقي الراتب'} (<bdi>${period.slice(5,7)}/${period.slice(0,4)}</bdi>): <strong><bdi>${fmt(calc(w).remaining)}</bdi></strong></div>
     </div><div class="worker-list-actions">
       ${w.documents?.workerPhoto?`<img class="worker-list-photo" src="${esc(w.documents.workerPhoto)}" width="40" height="40" loading="lazy" alt="">`:''}
       ${workerCallControl(w)}
