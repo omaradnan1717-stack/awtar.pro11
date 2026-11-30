@@ -99,7 +99,7 @@ function workerClosedListHTML(close,forPrint=false){
         (c.remaining<0?' · زائد عن المستحق '+fmt(-c.remaining):'')+'</div>'+
         workerCloseBreakdown(row,c,forPrint)+fresh.map(o=>'<div class="muted">'+esc(dateDMY(o.date))+' · صُرف '+fmt(o.amount)+
           (o.carriedInstallment?' · استقطاع من المدوّر '+fmt(o.carriedInstallment):'')+'</div>').join('')+
-        '</div>'+(!forPrint&&!fresh.length?'<button onclick="openClosedAttendance(\''+esc(close.month)+'\','+i+')">تحديث البصمة / الغياب</button>':'')+
+        '</div>'+(!forPrint?monthOpsForPeriod(row.worker,close.month).filter(isArchivedWorkerPayout).map(o=>'<button'+paidSlipAttr(o.id)+'>كشف الصرف · '+esc(dateDMY(o.date))+'</button>').join(''):'')+(!forPrint&&!fresh.length?'<button onclick="openClosedAttendance(\''+esc(close.month)+'\','+i+')">تحديث البصمة / الغياب</button>':'')+
         (!forPrint&&c.remaining>0?'<button class="primary" onclick="openClosedWorkerPayment(\''+esc(close.month)+'\','+i+')">تسجيل صرف</button>':'')+'</div>';
     }).join(''):'<p>ماكو عمال مستحقين في هاي الدورة.</p>')+
     (forPrint?'':'<button onclick="printWorkerClosedMonth()">عرض / طباعة الخلاصة</button>');
@@ -231,6 +231,7 @@ async function saveClosedWorkerPayment(event){
   const op={id:crypto.randomUUID(),worker:row.worker,type:'paid',date,amount,note:'صرف عن شهر مقفل '+month,
     payrollMonth:month,workerMonthPayout:true,payrollGroup:'workers',payrollName:row.name,
     ...(installment?{carriedInstallment:installment}:{})};
+  op.paidStatementV1=closedPaidSlipStatement(row,op);
   const reduce=person=>installment&&person.id===row.worker?{...person,carriedBalance:Number(person.carriedBalance)-installment}:person;
   closedPayoutSaving=true;
   try{
@@ -240,6 +241,159 @@ async function saveClosedWorkerPayment(event){
     if($('workerClosedMonth')){
       $('workerClosedMonth').value=month;drawWorkerClosedMonth();
     }
-    alert('تم تسجيل صرف '+fmt(amount)+' عن '+month+'.');
+    openWorkerPaidSlip(op.id);
   }finally{closedPayoutSaving=false;}
+}
+
+// Paid slips keep the amounts and dates of the actual payout separate from report amendments.
+const paidSlipFields=[['earned','الراتب المستحق'],['bonus','المكافآت'],['advance','السلف'],['safri','السفريات'],['absence','حسم الغياب'],['deductions','الخصومات والاستقطاعات'],['paid','المصروف في الدورة'],['remaining','باقي الدورة وقت الصرف']];
+const paidSlipAmendmentTypes={bonus:'مكافأة',advance:'سلفة مسجّلة بالكشف',safri:'سفري',absence:'حسم غياب',deduct:'خصم',other:'تسوية تفاصيل أخرى',note:'ملاحظة فقط'};
+let paidSlipSaving=false, paidSlipMonth='';
+function paidSlipOperations(ops){
+ return ops.map(({id,type,date,amount,days,meal,carriedInstallment})=>({id,type,date,amount,days,meal,carriedInstallment}));
+}
+function paidSlipTotals(c){
+ return Object.fromEntries(paidSlipFields.map(([key])=>[key,Number(c[key])||0]));
+}
+function workerPaidSlipStatement(w,op,c,ops){
+ return {month:operationMonth(op),name:String(w.name||op.payrollName||''),salary:Number(w.salary)||0,
+  date:op.date,amount:Number(op.amount)||0,installment:Number(op.carriedInstallment)||0,totals:paidSlipTotals(c),
+  absenceDays:Number(c.absenceDays)||0,ops:paidSlipOperations(ops)};
+}
+function closedPaidSlipStatement(row,op){
+ const records=monthOpsForPeriod(row.worker,operationMonth(op));
+ const prior=workerClosedPayouts(row.worker,operationMonth(op));
+ const paid=sumWorkerPayouts(prior,'amount')+Number(op.amount||0);
+ const withheld=sumWorkerPayouts(prior,'carriedInstallment')+Number(op.carriedInstallment||0);
+ const t=row.totals;
+ return workerPaidSlipStatement(row,op,{...t,paid:t.paid+paid,deductions:t.deductions+withheld,
+  remaining:t.remaining-paid-withheld},[...records,op]);
+}
+function isArchivedWorkerPayout(op){
+ if(!op||op.type!=='paid')return false;
+ if(op.paidStatementV1||op.workerMonthPayout||op.payrollGroup==='workers')return true;
+ if(op.payrollGroup==='delivery'||op.deliverySettlement)return false;
+ const w=db.workers.concat(db.trash||[]).find(w=>w.id===op.worker);
+ return !!w&&!w.delivery||!!workerCloseRecord(operationMonth(op))?.rows.some(r=>r.worker===op.worker);
+}
+function paidSlipData(op){
+ if(op.paidStatementV1)return {...op.paidStatementV1,legacy:!!op.paidStatementV1.legacy};
+ const month=operationMonth(op),row=workerCloseRecord(month)?.rows.find(r=>r.worker===op.worker);
+ const worker=db.workers.concat(db.trash||[]).find(w=>w.id===op.worker);
+ const records=db.ops.slice(0,db.ops.indexOf(op)+1).filter(o=>o.worker===op.worker&&operationMonth(o)===month);
+ const base={month,name:op.payrollName||row?.name||worker?.name||'عامل',date:op.date,amount:Number(op.amount)||0,
+  installment:Number(op.carriedInstallment)||0,legacy:true,ops:paidSlipOperations(records)};
+ if(!op.workerMonthPayout||!row)return base;
+ const paid=sumWorkerPayouts(records.filter(o=>o.workerMonthPayout&&o.type==='paid'),'amount');
+ const withheld=sumWorkerPayouts(records.filter(o=>o.workerMonthPayout&&o.type==='paid'),'carriedInstallment');
+ const t=row.totals;
+ return {...base,salary:row.salary,absenceDays:t.absenceDays,
+  totals:paidSlipTotals({...t,paid:t.paid+paid,deductions:t.deductions+withheld,remaining:t.remaining-paid-withheld})};
+}
+function paidSlipAttr(id){
+ return ' data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlip(this.dataset.paidSlip)"';
+}
+function workerPaidSlipLinksForWorker(worker,month){
+ const payouts=monthOpsForPeriod(worker,month).filter(isArchivedWorkerPayout).slice().reverse();
+ return payouts.length?'<details><summary>كشوف الصرف المحفوظة لهذا الشهر</summary>'+
+  payouts.map(o=>'<button'+paidSlipAttr(o.id)+'>كشف صرف '+esc(dateDMY(o.date))+' · '+fmt(o.amount)+'</button>').join('')+'</details>':'';
+}
+function workerPaidSlipsPanel(){
+ const payouts=db.ops.filter(isArchivedWorkerPayout);
+ const months=[...new Set(payouts.map(operationMonth))].filter(m=>/^\d{4}-\d{2}$/.test(m)).sort().reverse();
+ if(!months.includes(paidSlipMonth))paidSlipMonth=months[0]||'';
+ return '<section class="panel"><h2>كشوف الرواتب المصروفة · العمال</h2>'+
+  (months.length?'<label for="paidSlipMonth">شهر استحقاق الراتب</label><select id="paidSlipMonth" onchange="paidSlipMonth=this.value;drawWorkerPaidSlips()">'+
+   months.map(m=>'<option value="'+esc(m)+'" '+(m===paidSlipMonth?'selected':'')+'>'+esc(m.slice(5)+'/'+m.slice(0,4))+'</option>').join('')+
+   '</select><div id="paidSlipResults"></div>':'<p class="muted">تظهر هنا كشوف العمال بعد تسجيل الصرف.</p>')+'</section>';
+}
+function drawWorkerPaidSlips(){
+ const view=$('paidSlipResults');if(!view)return;
+ view.innerHTML=db.ops.filter(o=>isArchivedWorkerPayout(o)&&operationMonth(o)===paidSlipMonth).slice().reverse().map(o=>{
+  const p=paidSlipData(o);
+  return '<div class="item between"><div><strong>'+esc(p.name)+'</strong><div class="muted">'+esc(dateDMY(o.date))+' · '+fmt(o.amount)+'</div></div><button'+paidSlipAttr(o.id)+'>فتح الكشف</button></div>';
+ }).join('');
+}
+function paidSlipEntryText(o){
+ const days=o.type==='absence'&&o.days?' ('+o.days+' يوم)':'';
+ return [dateDMY(o.date),(names[o.type]||'حركة')+days,o.meal,fmt(o.amount),o.carriedInstallment?'استقطاع من المدوّر '+fmt(o.carriedInstallment):''].filter(Boolean).join(' · ');
+}
+function paidSlipAmendments(o){
+ return Array.isArray(o.paidStatementCorrectionsV1)?o.paidStatementCorrectionsV1:[];
+}
+function paidSlipParts(o){
+ const p=paidSlipData(o), amendments=paidSlipAmendments(o);
+ const delta=amendments.reduce((sum,a)=>sum+a.delta,0);
+ const head=['كشف راتب مصروف · '+p.name,'شهر الراتب: '+p.month,'تاريخ الصرف المسجّل: '+dateDMY(o.date),
+  'المبلغ المصروف فعلياً: '+fmt(o.amount),...(o.carriedInstallment?['الاستقطاع المسجّل من المدوّر: '+fmt(o.carriedInstallment)]:[])];
+ const note=p.legacy?'هذا كشف من السجل المتوفر؛ التفاصيل اللي ما كانت محفوظة ما نكدر نرجعها.':
+  (p.date!==o.date||p.amount!==o.amount?'تم تغيير بيانات الصرف بسجل العمليات بعد حفظ النسخة. الأصل: '+dateDMY(p.date)+' · '+fmt(p.amount):'التفاصيل الأصلية محفوظة مثل ما كانت وقت الصرف.');
+ const fields=p.totals?[['الراتب الشهري الأساسي',p.salary],...paidSlipFields.map(([key,label])=>[key==='absence'?label+' ('+p.absenceDays+' يوم)':label,p.totals[key]])]:[];
+ const differences=amendments.length?['أثر تصحيحات الكشف: '+paidSlipSigned(delta),
+  ...(p.totals?[paidSlipDifference(Math.round(p.totals.remaining)+delta)+(p.legacy?' حسب البيانات المتوفرة':'')]:[]),
+  'هذا الفرق للمراجعة فقط. ما يضيف صرف أو مصروف جديد.']:[];
+ return {head,note,fields,operations:p.ops.map(paidSlipEntryText),amendments,differences};
+}
+function paidSlipSigned(n){return n===0?fmt(0):(n<0?'−':'+')+fmt(Math.abs(n));}
+function paidSlipDifference(n){
+ return n===0?'فرق الكشف بعد التصحيح: '+fmt(0):n>0?'فرق لصالح العامل حسب الكشف: '+fmt(n):'صرف زائد حسب الكشف: '+fmt(-n);
+}
+function openWorkerPaidSlip(id,showCorrected=true){
+ if(!unlocked)return;
+ const o=db.ops.find(o=>o.id===id&&isArchivedWorkerPayout(o));if(!o)return;
+ const p=paidSlipParts(o);
+ const fields=p.fields.length?'<table class="statement-table"><tbody>'+p.fields.map(([label,amount])=>'<tr><th scope="row">'+esc(label)+'</th><td>'+fmt(amount)+'</td></tr>').join('')+'</tbody></table>':'';
+ const original='<h3>الحركات المسجّلة</h3>'+ (p.operations.length?'<ul>'+p.operations.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul>':'<p>لا توجد تفاصيل أخرى في السجل.</p>');
+ const corrected=showCorrected&&p.amendments.length?'<h3>التصحيحات</h3><ul>'+p.amendments.map(a=>
+  '<li>'+esc(dateDMY(a.date)+' · '+paidSlipAmendmentTypes[a.type]+' · '+paidSlipSigned(a.delta)+' · '+a.reason)+'</li>').join('')+
+  '</ul>'+p.differences.map(s=>'<p>'+esc(s)+'</p>').join(''):'';
+ modal('<div class="between no-print"><h2>الراتب المصروف</h2><button onclick="closeModal()">إغلاق ×</button></div>'+
+ '<div class="statement-sheet" id="statementSheet" dir="rtl"><div class="statement-head"><h2>'+esc(p.head[0])+'</h2>'+
+ p.head.slice(1).map(t=>'<p>'+esc(t)+'</p>').join('')+'</div><p class="muted">'+esc(p.note)+'</p>'+fields+original+corrected+'</div>'+
+ '<div class="actions no-print"><button onclick="printStatement()">طباعة / حفظ PDF</button>'+
+ '<button data-paid-slip="'+esc(id)+'" onclick="shareWorkerPaidSlip(this.dataset.paidSlip)">مشاركة الكشف</button>'+
+ '<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlipCorrection(this.dataset.paidSlip)">تصحيح تفاصيل الكشف</button>'+
+ '<button data-paid-slip="'+esc(id)+'" onclick="showWorkerPaidExpenseSummary(this.dataset.paidSlip)">ملخّص مصروفات يوم الصرف</button>'+
+ (p.amendments.length?'<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlip(this.dataset.paidSlip,'+(!showCorrected)+')">'+(showCorrected?'عرض الأصل':'عرض التصحيحات')+'</button>':'')+'</div>');
+ $('statementSheet').dataset.corrected=String(showCorrected);
+}
+function openWorkerPaidSlipCorrection(id){
+ if(!unlocked||!db.ops.some(o=>o.id===id&&isArchivedWorkerPayout(o)))return;
+ modal('<div class="between"><h2>تصحيح تفاصيل الكشف</h2><button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlip(this.dataset.paidSlip,true)">رجوع</button></div>'+
+ '<p>يبقى الكشف الأصلي محفوظ. هذا التصحيح ما يغيّر مبلغ الصرف الفعلي، ولا يسجّل حركة مالية.</p>'+
+ '<form data-paid-slip="'+esc(id)+'" onsubmit="saveWorkerPaidSlipCorrection(event)">'+
+ '<label>نوع التصحيح<select name="type" required onchange="this.form.elements.delta.disabled=this.value===\'note\';if(this.value===\'note\')this.form.elements.delta.value=0"><option value="">اختر النوع</option>'+
+ Object.entries(paidSlipAmendmentTypes).map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')+'</select></label>'+
+ '<label>أثر التصحيح بالدينار على مستحق العامل<input name="delta" type="number" min="-999999999999" max="999999999999" step="1" required value="0"></label>'+
+ '<p class="muted">إذا مستحق العامل يزيد اكتب موجب، وإذا ينقص (مثل خصم منسي) اكتب سالب. للملاحظة فقط خلي صفر.</p>'+
+ '<label>التفاصيل وسبب التصحيح<textarea name="reason" required maxlength="300"></textarea></label>'+
+ '<button class="primary" type="submit">حفظ التصحيح</button></form>');
+}
+async function saveWorkerPaidSlipCorrection(event){
+ event.preventDefault();if(!unlocked||paidSlipSaving||closedPayoutSaving||closedAttendanceSaving||document.body.inert)return;
+ const f=event.target,o=db.ops.find(o=>o.id===f.dataset.paidSlip&&isArchivedWorkerPayout(o));
+ if(!o)return alert('كشف الصرف غير موجود.');
+ const type=f.elements.type.value,delta=type==='note'?0:Number(f.elements.delta.value),reason=f.elements.reason.value.trim();
+ if(!Object.hasOwn(paidSlipAmendmentTypes,type)||!Number.isSafeInteger(delta)||Math.abs(delta)>999999999999||!reason||reason.length>300)
+  return alert('اختر نوع التصحيح واكتب السبب والمبلغ الصحيح.');
+ if(!confirm('حفظ التصحيح؟ يبقى المبلغ المصروف وتاريخه مثل ما تسجّلن.'))return;
+ const correction={id:crypto.randomUUID(),date:payrollBaghdadDay(),at:new Date().toISOString(),type,delta,reason};
+ paidSlipSaving=true;
+ try{
+  const ops=db.ops.map(entry=>entry===o?{...entry,paidStatementV1:entry.paidStatementV1||paidSlipData(o),paidStatementCorrectionsV1:[...paidSlipAmendments(o),correction]}:entry);
+  if(await commitPayrollChange({...db,ops}))openWorkerPaidSlip(o.id,true);
+ }finally{paidSlipSaving=false;}
+}
+function showWorkerPaidExpenseSummary(id){
+ const o=db.ops.find(o=>o.id===id&&isArchivedWorkerPayout(o));
+ if(unlocked&&o)showPaidExpenseConfirmation(o);
+}
+async function shareWorkerPaidSlip(id){
+ if(!unlocked)return;
+ const o=db.ops.find(o=>o.id===id&&isArchivedWorkerPayout(o));if(!o)return;
+ const p=paidSlipParts(o),corrected=$('statementSheet')?.dataset.corrected==='true';
+ const text=[...p.head,p.note,...p.fields.map(([label,amount])=>label+': '+fmt(amount)),...p.operations,
+  ...(corrected?[...p.amendments.map(a=>[dateDMY(a.date),paidSlipAmendmentTypes[a.type],paidSlipSigned(a.delta),a.reason].join(' · ')),...p.differences]:[])].join('\n');
+ if(navigator.share){try{await navigator.share({title:'كشف راتب مصروف',text});return;}catch(e){if(e.name==='AbortError')return;}}
+ try{await navigator.clipboard.writeText(text);alert('تم نسخ الكشف للمشاركة.');}catch{alert('استخدم طباعة / حفظ PDF لمشاركة الكشف.');}
 }
