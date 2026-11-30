@@ -951,21 +951,36 @@ function paidExpenseRows(date,group='all'){
  return group==='all'||(group==='delivery'?w?.delivery===true:w&&!w.delivery);
  });
 }
+const payrollExpenseReceiptPrefix='awtar-payroll-expense-receipt-v1:';
+function payrollExpenseTransferred(operation){
+ try{return localStorage.getItem(payrollExpenseReceiptPrefix+'awtar-staff:'+operation.id)===
+   JSON.stringify([operation.date,Number(operation.amount)]);}
+ catch{return false;}
+}
+function pendingPaidExpenseRows(date,group){
+ return paidExpenseRows(date,group).filter(o=>Number(o.amount)>0&&!payrollExpenseTransferred(o));
+}
 function paidExpensePanel(){
  return '<section class="panel no-print"><h2>مصروف الرواتب والسلف الفعلي</h2><label>تاريخ الصرف</label><input type="date" id="paidExpenseDate" value="'+todayISO()+'" onchange="drawPaidExpense()"><label>الفئة</label><select id="paidExpenseGroup" onchange="drawPaidExpense()"><option value="all">العمال والدلفري</option><option value="workers">العمال</option><option value="delivery">الدلفري</option></select><div id="paidExpenseResult"></div></section>';
 }
-function paidExpenseText(date,group){
- const rows=paidExpenseRows(date,group),total=rows.reduce((a,o)=>a+(Number(o.amount)||0),0);
+function paidExpenseText(date,group,rows=paidExpenseRows(date,group)){
+ const total=rows.reduce((a,o)=>a+(Number(o.amount)||0),0);
  return (group==='delivery'?'رواتب وسلف الدلفري':group==='workers'?'رواتب وسلف العمال':'رواتب وسلف العمال والدلفري')+' — '+dateDMY(date)+' — '+fmt(total);
 }
 function drawPaidExpense(){
  const date=$('paidExpenseDate')?.value,group=$('paidExpenseGroup')?.value||'all';
  if(!date)return;
- const rows=paidExpenseRows(date,group),workers=[...db.workers,...(db.trash||[])];
- $('paidExpenseResult').innerHTML='<div class="big"><small>المصروف المسجل فعلياً</small><strong>'+fmt(rows.reduce((a,o)=>a+(Number(o.amount)||0),0))+'</strong></div><p>'+esc(paidExpenseText(date,group))+'</p><button class="primary" onclick="transferPaidExpense()">ترحيل إلى المصروفات</button> <button onclick="copyPaidExpense()">نسخ المجموع</button>'+rows.map(o=>'<div class="item between"><span>'+esc(workers.find(w=>w.id===o.worker)?.name||'عامل غير موجود')+'</span><strong>'+fmt(o.amount)+'</strong></div>').join('')+'<p class="muted">يشمل صرف الراتب والسلف النقدية. تُخصم السلفة من المستحق ولا تُضاف مرة ثانية عند صرف الراتب. زر الترحيل يفتح صرفيات أوتار ويستبعد العمليات المرحّلة سابقاً. لا ترحّل مبالغ سجّلتها يدوياً من قبل.</p>';
+ const rows=pendingPaidExpenseRows(date,group);
+ const workers=[...db.workers,...(db.trash||[])];
+ const total=rows.reduce((sum,o)=>sum+Number(o.amount),0);
+ $('paidExpenseResult').innerHTML='<div class="big"><small>المبلغ المتبقي للترحيل</small><strong>'+fmt(total)+'</strong></div>'+
+  '<button class="primary" onclick="transferPaidExpense()" '+(rows.length?'':'disabled')+'>ترحيل إلى المصروفات</button> '+
+  '<button onclick="copyPaidExpense()" '+(rows.length?'':'disabled')+'>نسخ المبلغ المتبقي</button>'+
+  rows.map(o=>'<div class="item between"><span>'+esc(workers.find(w=>w.id===o.worker)?.name||'عامل غير موجود')+'</span><strong>'+fmt(o.amount)+'</strong></div>').join('');
 }
 async function copyPaidExpense(){
- const text=paidExpenseText($('paidExpenseDate').value,$('paidExpenseGroup').value);
+ const date=$('paidExpenseDate').value,group=$('paidExpenseGroup').value;
+ const text=paidExpenseText(date,group,pendingPaidExpenseRows(date,group));
  try{await navigator.clipboard.writeText(text);alert('تم نسخ مصروف الرواتب')}catch(e){prompt('انسخ المصروف:',text)}
 }
 function showPaidExpenseConfirmation(operation){
@@ -985,11 +1000,13 @@ render=function(){expenseOriginalRender();if(unlocked&&tab==='salaries'){
 let payrollTransferWindow=null,payrollTransferPayload=null;
 function transferPaidExpense(){
  const date=$('paidExpenseDate').value,group=$('paidExpenseGroup').value;
- openPaidExpenseTransfer(paidExpenseRows(date,group));
+ openPaidExpenseTransfer(pendingPaidExpenseRows(date,group));
 }
 function transferWorkerPaidExpense(id){
  const operation=db.ops.find(o=>o.id===id&&o.type==='paid'&&o.amount>0);
- if(operation)openPaidExpenseTransfer([operation]);
+ if(!operation)return;
+ if(payrollExpenseTransferred(operation))return alert('هذا الصرف مرحّل إلى المصروفات.');
+ openPaidExpenseTransfer([operation]);
 }
 function openPaidExpenseTransfer(rows){
  const workers=[...db.workers,...(db.trash||[])];
@@ -998,6 +1015,9 @@ function openPaidExpenseTransfer(rows){
  payrollTransferWindow=window.open('https://omaradnan1717-stack.github.io/awtar-20-/?payroll_transfer=1','awtarPayrollExpenses');
  if(!payrollTransferWindow)alert('اسمح بفتح النافذة حتى تفتح المصروفات');
 }
+window.addEventListener('storage',event=>{
+ if(event.key?.startsWith(payrollExpenseReceiptPrefix)&&unlocked)drawPaidExpense();
+});
 window.addEventListener('message',e=>{
  if(e.origin!=='https://omaradnan1717-stack.github.io'||e.source!==payrollTransferWindow)return;
  if(e.data?.type==='awtar-payroll-ready-v1'&&payrollTransferPayload)e.source.postMessage(payrollTransferPayload,e.origin);
