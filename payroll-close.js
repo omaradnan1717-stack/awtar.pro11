@@ -70,9 +70,9 @@ function frozenWorkerTotals(id,month){
   if(!row)return null;
   const payouts=workerClosedPayouts(id,month);
   const paid=sumWorkerPayouts(payouts,'amount'), withheld=sumWorkerPayouts(payouts,'carriedInstallment');
-  return {...row.totals,paid:row.totals.paid+paid,deductions:row.totals.deductions+withheld,
+  return salaryRevisedTotals({...row.totals,paid:row.totals.paid+paid,deductions:row.totals.deductions+withheld,
     deduct:row.totals.deduct+withheld,remaining:row.totals.remaining-paid-withheld,
-    ops:monthOps(id)};
+    ops:monthOpsForPeriod(id,month)},id,month);
 }
 function sumWorkerPayouts(list,key){return list.reduce((t,o)=>t+(Number(o[key])||0),0);}
 function workerMonthSelector(){
@@ -196,6 +196,7 @@ async function applyClosedAttendance(form,remove){
 function openClosedWorkerPayment(month,index){
   const close=workerCloseRecord(month),row=close?.rows[index];
   if(!row)return;
+  if(salaryRevisions(row.worker,month).length)return openSalaryDifferencePayment(row.worker,month);
   const c=frozenWorkerTotals(row.worker,month);
   if(c.remaining<=0)return alert('هذا الراتب مسدد.');
   const w=db.workers.concat(db.trash||[]).find(w=>w.id===row.worker);
@@ -215,7 +216,7 @@ function availableClosedInstallment(w,id,month){
 function monthOpsForPeriod(id,month){return db.ops.filter(o=>o.worker===id&&operationMonth(o)===month);}
 async function saveClosedWorkerPayment(event){
   event.preventDefault();
-  if(closedPayoutSaving||closedAttendanceSaving||!unlocked)return;
+  if(closedPayoutSaving||closedAttendanceSaving||!unlocked||document.body.inert)return;
   const f=event.target,month=f.dataset.month,close=workerCloseRecord(month),row=close?.rows[Number(f.dataset.workerIndex)];
   if(!row)return;
   const gross=Number(f.elements.gross.value),date=f.elements.paidDate.value,now=payrollBaghdadDay();
@@ -266,8 +267,8 @@ function closedPaidSlipStatement(row,op){
  const paid=sumWorkerPayouts(prior,'amount')+Number(op.amount||0);
  const withheld=sumWorkerPayouts(prior,'carriedInstallment')+Number(op.carriedInstallment||0);
  const t=row.totals;
- return workerPaidSlipStatement(row,op,{...t,paid:t.paid+paid,deductions:t.deductions+withheld,
-  remaining:t.remaining-paid-withheld},[...records,op]);
+ return workerPaidSlipStatement(row,op,salaryRevisedTotals({...t,paid:t.paid+paid,deductions:t.deductions+withheld,
+  remaining:t.remaining-paid-withheld},row.worker,operationMonth(op)),[...records,op]);
 }
 function isArchivedWorkerPayout(op){
  if(!op||op.type!=='paid')return false;
@@ -352,7 +353,8 @@ function openWorkerPaidSlip(id,showCorrected=true){
  p.head.slice(1).map(t=>'<p>'+esc(t)+'</p>').join('')+'</div><p class="muted">'+esc(p.note)+'</p>'+fields+original+corrected+'</div>'+
  '<div class="actions no-print"><button onclick="printStatement()">طباعة / حفظ PDF</button>'+
  '<button data-paid-slip="'+esc(id)+'" onclick="shareWorkerPaidSlip(this.dataset.paidSlip)">مشاركة الكشف</button>'+
- '<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlipCorrection(this.dataset.paidSlip)">تصحيح تفاصيل الكشف</button>'+
+ salaryRevisionLinks(o.worker,operationMonth(o))+
+ '<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlipCorrection(this.dataset.paidSlip)">إضافة ملاحظة على الكشف الأصلي</button>'+
  '<button data-paid-slip="'+esc(id)+'" onclick="showWorkerPaidExpenseSummary(this.dataset.paidSlip)">ملخّص مصروفات يوم الصرف</button>'+
  (p.amendments.length?'<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlip(this.dataset.paidSlip,'+(!showCorrected)+')">'+(showCorrected?'عرض الأصل':'عرض التصحيحات')+'</button>':'')+'</div>');
  $('statementSheet').dataset.corrected=String(showCorrected);
@@ -396,4 +398,148 @@ async function shareWorkerPaidSlip(id){
   ...(corrected?[...p.amendments.map(a=>[dateDMY(a.date),paidSlipAmendmentTypes[a.type],paidSlipSigned(a.delta),a.reason].join(' · ')),...p.differences]:[])].join('\n');
  if(navigator.share){try{await navigator.share({title:'كشف راتب مصروف',text});return;}catch(e){if(e.name==='AbortError')return;}}
  try{await navigator.clipboard.writeText(text);alert('تم نسخ الكشف للمشاركة.');}catch{alert('استخدم طباعة / حفظ PDF لمشاركة الكشف.');}
+}
+
+// Financial corrections are scoped to one worker and one earning month. Actual payments are separate.
+const salaryRevisionFields=[['earned','الراتب المستحق'],['bonus','المكافآت'],['advance','السلف'],['safri','السفري'],['absence','حسم الغياب'],['deductions','الخصومات (بدون قسط المدوّر)']];
+let salaryRevisionSaving=false;
+const salaryRevisions=(worker,month)=>(db.workerSalaryRevisionsV1||[]).filter(r=>r.worker===worker&&r.month===month);
+function salaryRevisedTotals(t,worker,month){
+ const revisions=salaryRevisions(worker,month);
+ if(!revisions.length)return t;
+ const next={...t};
+ for(const r of revisions)for(const [key] of salaryRevisionFields)next[key]+=r.after[key]-r.before[key];
+ next.deduct=next.deductions+next.absence+(Number(t.deliveryFee)||0);
+ next.remaining=Math.round(next.earned+next.bonus-next.advance-next.safri-next.deduct-next.paid);
+ return next;
+}
+function salaryRevisionContext(worker,month){
+ if(!unlocked||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>payrollBaghdadDay().slice(0,7))return null;
+ const w=db.workers.concat(db.trash||[]).find(w=>w.id===worker);
+ const row=workerCloseRecord(month)?.rows.find(r=>r.worker===worker);
+ if((!w&&!row)||(w?.delivery&&!row)||(!row&&workerMonthLocked(w,month)))return null;
+ const ops=monthOpsForPeriod(worker,month);
+ const c=row?frozenWorkerTotals(worker,month):salaryRevisedTotals(calculatePayroll(w,ops,month),worker,month);
+ const payments=ops.filter(o=>o.type==='paid');
+ const withheld=sumWorkerPayouts(payments,'carriedInstallment');
+ const before=Object.fromEntries(salaryRevisionFields.map(([key])=>[key,Math.round(c[key]-(key==='deductions'?withheld:0))]));
+ const revisions=salaryRevisions(worker,month);
+ const stamp=[...Object.values(before),c.paid,withheld,revisions.length].join(':');
+ return {worker,month,w,row,c,before,withheld,revisions,stamp};
+}
+function salaryRevisionDataAttr(worker,month){
+ return ' data-salary-worker="'+esc(worker)+'" data-salary-month="'+esc(month)+'"';
+}
+function salaryRevisionLinks(worker,month){
+ const attrs=salaryRevisionDataAttr(worker,month);
+ return '<button class="primary"'+attrs+' onclick="openSalaryRevision(this.dataset.salaryWorker,this.dataset.salaryMonth)">تعديل بنود الراتب</button>'+
+  (salaryRevisions(worker,month).length?'<button'+attrs+' onclick="openSalaryRevisionSummary(this.dataset.salaryWorker,this.dataset.salaryMonth)">فتح الكشف المصحّح</button>':'');
+}
+function salaryRevisionBalance(fields,paid,withheld){
+ return fields.earned+fields.bonus-fields.advance-fields.safri-fields.absence-fields.deductions-paid-withheld;
+}
+function salaryRevisionCaption(n){
+ return n>0?'الباقي للصرف: '+fmt(n):n<0?'مصروف زائد: '+fmt(-n)+' (ما ينخصم تلقائياً)':'ماكو فرق للصرف';
+}
+function readSalaryRevisionFields(form){
+ const vals={};
+ for(const [key] of salaryRevisionFields){
+  const raw=form.elements[key].value,v=Number(raw);
+  if(!raw||!Number.isSafeInteger(v)||v<0||v>999999999999)return null;
+  vals[key]=v;
+ }
+ return vals;
+}
+function redrawSalaryRevision(form){
+ const fields=readSalaryRevisionFields(form),s=salaryRevisionContext(form.dataset.salaryWorker,form.dataset.salaryMonth);
+ const target=form.querySelector('[data-revision-balance]');
+ if(target)target.textContent=s&&fields?salaryRevisionCaption(salaryRevisionBalance(fields,s.c.paid,s.withheld)):'أكمل مبالغ الكشف.';
+}
+function openSalaryRevision(worker,month){
+ const s=salaryRevisionContext(worker,month);
+ if(!s)return alert('ماكو بيانات كافية لتعديل هذا الراتب بأمان. راجع كشف الصرف القديم أولاً.');
+ const data=salaryRevisionDataAttr(worker,month);
+ modal('<div class="between"><h2>تعديل الراتب من الكشف · '+esc(s.row?.name||s.w?.name)+'</h2><button onclick="closeModal()">إغلاق ×</button></div>'+
+ '<p>شهر الراتب: '+esc(month)+' · المصروف المسجّل '+fmt(s.c.paid)+' · استقطاع المدوّر المسجّل '+fmt(s.withheld)+'</p>'+
+ (!s.row&&month<payrollBaghdadDay().slice(0,7)?'<p class="muted">الدورة قديمة. راجع المستحق مع كشفك الأصلي قبل اعتماد الأرقام.</p>':'')+
+ '<form'+data+' data-revision-stamp="'+s.stamp+'" oninput="redrawSalaryRevision(this)" onsubmit="saveSalaryRevision(event)"><div class="grid">'+
+ salaryRevisionFields.map(([key,label])=>'<label>'+esc(label)+'<input type="number" name="'+key+'" min="0" max="999999999999" step="1" required value="'+s.before[key]+'"></label>').join('')+
+ '</div><p data-revision-balance aria-live="polite">'+esc(salaryRevisionCaption(salaryRevisionBalance(s.before,s.c.paid,s.withheld)))+'</p>'+
+ '<label>سبب تعديل الراتب<textarea name="reason" maxlength="300" required></textarea></label>'+
+ '<p class="muted">التعديل يحدّث مستحق هالشهر. مبلغ الصرف المسجّل ما يتغيّر. يبقى سجل الحركات الأصلية محفوظ. سجّل الفرق بعد ما تدفعه فعلياً.</p>'+
+ '<button class="primary" type="submit">اعتماد الراتب المصحّح</button></form>');
+}
+async function saveSalaryRevision(event){
+ event.preventDefault();if(salaryRevisionSaving||!unlocked||document.body.inert)return;
+ const f=event.target,s=salaryRevisionContext(f.dataset.salaryWorker,f.dataset.salaryMonth),after=readSalaryRevisionFields(f);
+ const reason=f.elements.reason.value.trim();
+ if(!s||f.dataset.revisionStamp!==s.stamp||!after||!reason||reason.length>300)return alert('راجع القيم وسبب التعديل.');
+ if(salaryRevisionFields.every(([key])=>after[key]===s.before[key]))return alert('ماكو تغيير بالمبالغ.');
+ const result=salaryRevisionBalance(after,s.c.paid,s.withheld);
+ if(after.earned+after.bonus>999999999999||Math.abs(result)>999999999999)return alert('راجع إجمالي الراتب.');
+ if(!confirm('اعتماد الراتب المصحّح لدورة '+s.month+'؟ '+salaryRevisionCaption(result)+'\nلا ينشئ هذا الزر أي صرف.'))return;
+ const revision={id:crypto.randomUUID(),worker:s.worker,month:s.month,date:payrollBaghdadDay(),at:new Date().toISOString(),before:s.before,after,reason};
+ salaryRevisionSaving=true;
+ try{
+  if(await commitPayrollChange({...db,workerSalaryRevisionsV1:[...(db.workerSalaryRevisionsV1||[]),revision]})){
+   render();openSalaryRevisionSummary(s.worker,s.month);
+  }
+ }finally{salaryRevisionSaving=false;}
+}
+function openSalaryRevisionSummary(worker,month){
+ const s=salaryRevisionContext(worker,month);
+ if(!s)return alert('ماكو بيانات كافية لهذا الشهر. تفاصيل كشف الصرف الأصلي تبقى متاحة.');
+ const name=s.row?.name||s.w?.name,data=salaryRevisionDataAttr(worker,month);
+ const deadline=s.c.remaining, last=s.revisions.at(-1);
+ const history=s.revisions.map(r=>'<li>'+esc(dateDMY(r.date)+' · '+r.reason)+'<ul>'+
+   salaryRevisionFields.filter(([key])=>r.before[key]!==r.after[key]).map(([key,label])=>'<li>'+esc(label+' '+fmt(r.before[key])+' ← '+fmt(r.after[key]))+'</li>').join('')+'</ul></li>').join('');
+ modal('<div class="between no-print"><h2>كشف الراتب المعتمد</h2><button onclick="closeModal()">إغلاق ×</button></div>'+
+  '<div id="statementSheet" class="statement-sheet" dir="rtl"><h2>'+esc(name)+'</h2><p>شهر الراتب: '+esc(month)+'</p>'+
+  '<table class="statement-table"><tbody>'+salaryRevisionFields.map(([key,label])=>'<tr><th scope="row">'+esc(label)+'</th><td>'+fmt(s.before[key])+'</td></tr>').join('')+'</tbody></table>'+
+  '<p>صافي الراتب المصحّح: '+fmt(salaryRevisionBalance(s.before,0,0))+' · الاستقطاع المسجّل من المدوّر: '+fmt(s.withheld)+'</p>'+
+  (last?'<p>الصافي قبل آخر تعديل: '+fmt(salaryRevisionBalance(last.before,0,0))+' · فرق آخر تعديل: '+paidSlipSigned(salaryRevisionBalance(last.after,0,0)-salaryRevisionBalance(last.before,0,0))+'</p>':'')+
+  '<p>المصروف فعلياً: '+fmt(s.c.paid)+'</p><p>'+esc(salaryRevisionCaption(deadline))+'</p>'+
+  '<h3>حركات الصرف</h3><ul>'+monthOpsForPeriod(worker,month).filter(o=>o.type==='paid').map(o=>'<li>'+esc(paidSlipEntryText(o))+'</li>').join('')+'</ul>'+
+ '<h3>الحركات الأصلية من السجل</h3><ul>'+monthOpsForPeriod(worker,month).filter(o=>o.type!=='paid').map(o=>'<li>'+esc(paidSlipEntryText(o))+'</li>').join('')+'</ul></div>'+
+  '<div class="actions"><button'+data+' onclick="openSalaryRevision(this.dataset.salaryWorker,this.dataset.salaryMonth)">تعديل الراتب</button>'+
+  (deadline>0?'<button class="primary"'+data+' onclick="openSalaryDifferencePayment(this.dataset.salaryWorker,this.dataset.salaryMonth)">تسجيل صرف المتبقي</button>':'')+
+  '<button onclick="printStatement()">طباعة / حفظ PDF</button><button onclick="shareRevisedWorkerSalary()">مشاركة الكشف</button></div>'+
+  (history?'<details><summary>سجل تعديلات الراتب</summary><ol>'+history+'</ol></details>':''));
+}
+async function shareRevisedWorkerSalary(){
+ const node=$('statementSheet');if(!unlocked||!node)return;
+ const text=node.innerText;
+ if(navigator.share){try{await navigator.share({title:'كشف الراتب المعتمد',text});return;}catch(e){if(e.name==='AbortError')return;}}
+ try{await navigator.clipboard.writeText(text);alert('تم نسخ الكشف للمشاركة.');}catch{alert('استخدم طباعة / حفظ PDF لمشاركة الكشف.');}
+}
+function openSalaryDifferencePayment(worker,month){
+ const s=salaryRevisionContext(worker,month);
+ if(!s||!s.revisions.length||s.c.remaining<=0)return alert('ماكو مبلغ باقي للصرف.');
+ modal('<div class="between"><h2>صرف المتبقي لهذا الراتب</h2><button'+salaryRevisionDataAttr(worker,month)+' onclick="openSalaryRevisionSummary(this.dataset.salaryWorker,this.dataset.salaryMonth)">رجوع للكشف</button></div>'+
+ '<p>شهر الراتب: '+esc(month)+' · الباقي الآن '+fmt(s.c.remaining)+'</p>'+
+ '<form'+salaryRevisionDataAttr(worker,month)+' onsubmit="saveSalaryDifferencePayment(event)">'+
+ '<label>التاريخ الفعلي للصرف<input name="date" type="date" required min="'+esc(month)+'-01" max="'+payrollBaghdadDay()+'" value="'+payrollBaghdadDay()+'"></label>'+
+ '<label>مبلغ الفرق اللي دفعته فعلياً<input name="gross" type="number" required min="1" max="'+Math.floor(s.c.remaining)+'" value="'+Math.floor(s.c.remaining)+'"></label>'+
+ '<p class="muted">هذا الزر يسجّل المبلغ فقط، ما يحوّل فلوس. اضغط تأكيد بعد ما تدفع.</p><button class="primary">تأكيد تسجيل صرف المتبقي</button></form>');
+}
+async function saveSalaryDifferencePayment(event){
+ event.preventDefault();if(!unlocked||salaryRevisionSaving||closedPayoutSaving||document.body.inert)return;
+ const f=event.target,s=salaryRevisionContext(f.dataset.salaryWorker,f.dataset.salaryMonth);
+ if(!s||!s.revisions.length)return;
+ const gross=Number(f.elements.gross.value),date=f.elements.date.value;
+ if(!Number.isSafeInteger(gross)||gross<=0||gross>s.c.remaining||!/^\d{4}-\d{2}-\d{2}$/.test(date)
+  ||new Date(date+'T12:00:00Z').toJSON()?.slice(0,10)!==date||date<s.month+'-01'||date>payrollBaghdadDay())return alert('راجع المبلغ وتاريخ الدفع الفعلي.');
+ const amount=gross;
+ if(!confirm('تسجيل '+fmt(amount)+' نقد مدفوع عن راتب '+s.month+'؟'))return;
+ const op={id:crypto.randomUUID(),worker:s.worker,type:'paid',amount,date,payrollMonth:s.month,
+  ...(s.row?{workerMonthPayout:true}:{}),payrollGroup:'workers',payrollName:s.row?.name||s.w.name,
+  note:'صرف فرق الراتب المصحّح'};
+ op.paidStatementV1=workerPaidSlipStatement(s.row||s.w,op,{...s.c,paid:s.c.paid+amount,remaining:s.c.remaining-amount},
+  [...monthOpsForPeriod(s.worker,s.month),op]);
+ salaryRevisionSaving=true;
+ try{
+  if(await commitPayrollChange({...db,ops:[...db.ops,op]})){
+   render();openSalaryRevisionSummary(s.worker,s.month);
+  }
+ }finally{salaryRevisionSaving=false;}
 }
