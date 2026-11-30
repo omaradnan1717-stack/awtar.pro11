@@ -16,8 +16,31 @@ function shiftWorkerMonth(month,delta){
 function operationMonth(o){return o.payrollMonth||o.date?.slice(0,7);}
 function workerCloseRecord(month){return (db.workerMonthClosures||[]).find(x=>x.month===month);}
 function workerMonthLocked(w,month){
-  return !!w && ((month>=firstWorkerCloseMonth && month<payrollBaghdadDay().slice(0,7) && !w.delivery) ||
-    !!workerCloseRecord(month)?.rows.some(r=>r.worker===w.id));
+  return !!w && month<payrollBaghdadDay().slice(0,7) &&
+    (!w.delivery || workerCloseRecord(month)?.rows.some(row=>row.worker===w.id)) &&
+    monthOpsForPeriod(w.id,month).some(o=>o.type==='paid');
+}
+function openWorkerPayrollMonth(worker,month){
+  if(!db.workers.some(w=>w.id===worker))return;
+  tab='workers';selected=worker;period=month;render();
+}
+function workerMonthTerms(w,month){
+  return workerCloseRecord(month)?.rows.find(row=>row.worker===w.id) || w;
+}
+function refreshUnpaidWorkerTotals(data){
+  if(data.ops===db.ops || !data.workerMonthClosures?.length)return data;
+  const previous=new Map(db.ops.map(o=>[o.id,o]));
+  const next=new Map(data.ops.map(o=>[o.id,o]));
+  const changed=new Set([...db.ops.filter(o=>next.get(o.id)!==o),...data.ops.filter(o=>previous.get(o.id)!==o)]
+    .filter(o=>o.type!=='paid').map(o=>JSON.stringify([operationMonth(o),o.worker])));
+  if(!changed.size)return data;
+  return {...data,workerMonthClosures:data.workerMonthClosures.map(close=>({...close,rows:close.rows.map(row=>{
+    if(!changed.has(JSON.stringify([close.month,row.worker])) ||
+       monthOpsForPeriod(row.worker,close.month).some(o=>o.type==='paid'))return row;
+    const records=data.ops.filter(o=>o.worker===row.worker&&operationMonth(o)===close.month&&!o.workerMonthPayout);
+    const {ops,...totals}=calculatePayroll(row,records,close.month);
+    return {...row,totals:{...totals,remaining:Math.round(totals.remaining)}};
+  })}))};
 }
 function buildWorkerMonthClosures(data,day){
   const months=data.workerMonthClosures||[], current=day.slice(0,7), additions=[];
@@ -78,8 +101,8 @@ function sumWorkerPayouts(list,key){return list.reduce((t,o)=>t+(Number(o[key])|
 function workerMonthSelector(){
   const previous=shiftWorkerMonth(payrollBaghdadDay().slice(0,7),-1), close=workerCloseRecord(previous);
   return '<section class="panel"><h2>خلاصة صرف الشهر السابق · العمال</h2>'+
-    (close?'<p class="muted">الشهر مقفل بتوقيت بغداد. تسجّل الصرف يدوياً بتاريخ القبض الفعلي؛ موعده المعتاد '+esc(dateDMY(close.dueDate))+'.</p>'+
-      '<label for="workerClosedMonth">اختيار شهر مقفل</label><select id="workerClosedMonth" onchange="drawWorkerClosedMonth()">'+
+    (close?'<p class="muted">تگدر تعدّل حساب كل عامل قبل الصرف. موعد الصرف المعتاد '+esc(dateDMY(close.dueDate))+'.</p>'+
+      '<label for="workerClosedMonth">اختيار شهر الرواتب</label><select id="workerClosedMonth" onchange="drawWorkerClosedMonth()">'+
       db.workerMonthClosures.slice().sort((a,b)=>b.month.localeCompare(a.month)).map(c=>'<option value="'+esc(c.month)+'">'+esc(c.month)+'</option>').join('')+
       '</select><div id="workerClosedResults"></div>':
       '<p class="muted">تظهر أول خلاصة بعد نهاية شهر 11/2026. لا يُصرف أي راتب تلقائياً.</p>')+
@@ -91,7 +114,7 @@ function workerClosedListHTML(close,forPrint=false){
   const paid=rows.reduce((t,x)=>t+x.c.paid,0);
   const balance=rows.reduce((t,x)=>t+Math.max(0,x.c.remaining),0);
   return '<p>موعد الصرف المعتاد: '+esc(dateDMY(close.dueDate))+' · لا يتم الدفع تلقائياً.</p>'+
-    '<div class="grid">'+card('المتبقي عند إقفال الشهر',due)+card('النقد المصروف للدورة',paid)+card('الباقي للصرف',balance)+'</div>'+
+    '<div class="grid">'+card('المستحق قبل صرف الدورة',due)+card('النقد المصروف للدورة',paid)+card('الباقي للصرف',balance)+'</div>'+
     (rows.length?rows.map(({i,row,c})=>{
       const fresh=workerClosedPayouts(row.worker,close.month);
       return '<div class="item between"><div><strong>'+esc(row.name)+'</strong>'+
@@ -99,7 +122,8 @@ function workerClosedListHTML(close,forPrint=false){
         (c.remaining<0?' · زائد عن المستحق '+fmt(-c.remaining):'')+'</div>'+
         workerCloseBreakdown(row,c,forPrint)+fresh.map(o=>'<div class="muted">'+esc(dateDMY(o.date))+' · صُرف '+fmt(o.amount)+
           (o.carriedInstallment?' · استقطاع من المدوّر '+fmt(o.carriedInstallment):'')+'</div>').join('')+
-        '</div>'+(!forPrint?monthOpsForPeriod(row.worker,close.month).filter(isArchivedWorkerPayout).map(o=>'<button'+paidSlipAttr(o.id)+'>كشف الصرف · '+esc(dateDMY(o.date))+'</button>').join(''):'')+(!forPrint&&!fresh.length?'<button onclick="openClosedAttendance(\''+esc(close.month)+'\','+i+')">تحديث البصمة / الغياب</button>':'')+
+        '</div>'+(!forPrint?monthOpsForPeriod(row.worker,close.month).filter(isArchivedWorkerPayout).map(o=>'<button'+paidSlipAttr(o.id)+'>كشف الصرف · '+esc(dateDMY(o.date))+'</button>').join(''):'')+(!forPrint&&!c.ops.some(o=>o.type==='paid')?'<button onclick="openClosedAttendance(\''+esc(close.month)+'\','+i+')">تحديث البصمة / الغياب</button>':'')+
+        (!forPrint&&db.workers.some(w=>w.id===row.worker)?'<button data-worker="'+esc(row.worker)+'" data-month="'+esc(close.month)+'" onclick="openWorkerPayrollMonth(this.dataset.worker,this.dataset.month)">فتح الحساب</button>':'')+
         (!forPrint&&c.remaining>0?'<button class="primary" onclick="openClosedWorkerPayment(\''+esc(close.month)+'\','+i+')">تسجيل صرف</button>':'')+'</div>';
     }).join(''):'<p>ماكو عمال مستحقين في هاي الدورة.</p>')+
     (forPrint?'':'<button onclick="printWorkerClosedMonth()">عرض / طباعة الخلاصة</button>');
@@ -109,9 +133,9 @@ function workerCloseBreakdown(row,c,forPrint){
   const fields=[
     ['الراتب الشهري الأساسي',row.salary],['الراتب المستحق عن أيام العمل',frozen.earned],
     ['المكافآت',frozen.bonus],['السحوبات / السلف',frozen.advance],['السفريات / الأكل',frozen.safri],
-    ['الغياب ('+frozen.absenceDays+' يوم)',frozen.absence],['الخصومات المثبتة عند الإقفال',frozen.deductions],
-    ['صافي الراتب عند الإقفال',frozen.earned+frozen.bonus-frozen.advance-frozen.safri-frozen.deduct],
-    ['الباقي عند الإقفال',frozen.remaining],['استقطاع من المدوّر بعد الإقفال',c.deductions-frozen.deductions],
+    ['الغياب ('+frozen.absenceDays+' يوم)',frozen.absence],['الخصومات',frozen.deductions],
+    ['صافي الراتب',frozen.earned+frozen.bonus-frozen.advance-frozen.safri-frozen.deduct],
+    ['الباقي قبل صرف الدورة',frozen.remaining],['استقطاع من المدوّر عند الصرف',c.deductions-frozen.deductions],
     ['المصروف فعلياً',c.paid],['صافي المتبقي للصرف',c.remaining]];
   const table='<table class="statement-table"><tbody>'+fields.map(([label,amount])=>'<tr><th scope="row">'+esc(label)+'</th><td>'+fmt(amount)+'</td></tr>').join('')+'</tbody></table>';
   return forPrint?table:'<details><summary>تفاصيل الراتب</summary>'+table+'</details>';
@@ -138,7 +162,7 @@ function printWorkerClosedMonth(){
 // Late records belong to their actual work date, never their data-entry date.
 function closedAttendanceState(month,index){
   const close=workerCloseRecord(month),row=close?.rows[index];
-  if(!row||workerClosedPayouts(row.worker,month).length)return null;
+  if(!row||monthOpsForPeriod(row.worker,month).some(o=>o.type==='paid'))return null;
   return {close,row,ops:monthOpsForPeriod(row.worker,month).filter(o=>o.type==='absence')};
 }
 function openClosedAttendance(month,index,editIndex){
@@ -229,7 +253,7 @@ async function saveClosedWorkerPayment(event){
   if(f.elements.withhold?.checked&&!installment)return alert('ماكو مبلغ متاح للاستقطاع من المدوّر.');
   const amount=gross-installment;
   if(!confirm('تسجيل صرف '+fmt(amount)+' فعلياً عن راتب '+month+(installment?'، واستقطاع '+fmt(installment)+' من المدوّر':'')+'؟'))return;
-  const op={id:crypto.randomUUID(),worker:row.worker,type:'paid',date,amount,note:'صرف عن شهر مقفل '+month,
+  const op={id:crypto.randomUUID(),worker:row.worker,type:'paid',date,amount,note:'صرف راتب شهر '+month,
     payrollMonth:month,workerMonthPayout:true,payrollGroup:'workers',payrollName:row.name,
     ...(installment?{carriedInstallment:installment}:{})};
   op.paidStatementV1=closedPaidSlipStatement(row,op);
@@ -355,6 +379,7 @@ function openWorkerPaidSlip(id,showCorrected=true){
  '<button data-paid-slip="'+esc(id)+'" onclick="shareWorkerPaidSlip(this.dataset.paidSlip)">مشاركة الكشف</button>'+
  salaryRevisionLinks(o.worker,operationMonth(o))+
  '<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlipCorrection(this.dataset.paidSlip)">إضافة ملاحظة على الكشف الأصلي</button>'+
+ (o.amount>0?'<button class="primary" data-paid-slip="'+esc(id)+'" onclick="transferWorkerPaidExpense(this.dataset.paidSlip)">ترحيل هذا الصرف إلى المصروفات</button>':'')+
  '<button data-paid-slip="'+esc(id)+'" onclick="showWorkerPaidExpenseSummary(this.dataset.paidSlip)">ملخّص مصروفات يوم الصرف</button>'+
  (p.amendments.length?'<button data-paid-slip="'+esc(id)+'" onclick="openWorkerPaidSlip(this.dataset.paidSlip,'+(!showCorrected)+')">'+(showCorrected?'عرض الأصل':'عرض التصحيحات')+'</button>':'')+'</div>');
  $('statementSheet').dataset.corrected=String(showCorrected);
