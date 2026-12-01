@@ -98,13 +98,14 @@ function frozenWorkerTotals(id,month){
     ops:monthOpsForPeriod(id,month)},id,month);
 }
 function sumWorkerPayouts(list,key){return list.reduce((t,o)=>t+(Number(o[key])||0),0);}
+let closedWorkerQuery='';
 function workerMonthSelector(){
   const previous=shiftWorkerMonth(payrollBaghdadDay().slice(0,7),-1), close=workerCloseRecord(previous);
   return '<section class="panel"><h2>خلاصة صرف الشهر السابق · العمال</h2>'+
     (close?'<p class="muted">تگدر تعدّل حساب كل عامل قبل الصرف. موعد الصرف المعتاد '+esc(dateDMY(close.dueDate))+'.</p>'+
       '<label for="workerClosedMonth">اختيار شهر الرواتب</label><select id="workerClosedMonth" onchange="drawWorkerClosedMonth()">'+
       db.workerMonthClosures.slice().sort((a,b)=>b.month.localeCompare(a.month)).map(c=>'<option value="'+esc(c.month)+'">'+esc(c.month)+'</option>').join('')+
-      '</select><div id="workerClosedResults"></div>':
+      '</select><div class="no-print"><label for="closedWorkerSearch">بحث عن عامل</label><input type="search" id="closedWorkerSearch" placeholder="اكتب اسم العامل أو جزء منه" value="'+esc(closedWorkerQuery)+'" oninput="updateClosedWorkerSearch(this.value)" autocomplete="off"></div><div id="workerClosedResults" aria-live="polite"></div>':
       '<p class="muted">تظهر أول خلاصة بعد نهاية شهر 11/2026. لا يُصرف أي راتب تلقائياً.</p>')+
     '</section>';
 }
@@ -113,9 +114,11 @@ function workerClosedListHTML(close,forPrint=false){
   const due=rows.reduce((t,x)=>t+Math.max(0,x.row.totals.remaining),0);
   const paid=rows.reduce((t,x)=>t+x.c.paid,0);
   const balance=rows.reduce((t,x)=>t+Math.max(0,x.c.remaining),0);
+  const query=forPrint?'':normalizeWorkerName(closedWorkerQuery);
+  const visible=query?rows.filter(({row})=>normalizeWorkerName(row.name).includes(query)):rows;
   return '<p>موعد الصرف المعتاد: '+esc(dateDMY(close.dueDate))+' · لا يتم الدفع تلقائياً.</p>'+
     '<div class="grid">'+card('المستحق قبل صرف الدورة',due)+card('النقد المصروف للدورة',paid)+card('الباقي للصرف',balance)+'</div>'+
-    (rows.length?rows.map(({i,row,c})=>{
+    (visible.length?visible.map(({i,row,c})=>{
       const fresh=workerClosedPayouts(row.worker,close.month);
       return '<div class="item between"><div><strong>'+esc(row.name)+'</strong>'+
         '<div>المصروف '+fmt(c.paid)+' · الباقي '+fmt(Math.max(0,c.remaining))+
@@ -125,7 +128,7 @@ function workerClosedListHTML(close,forPrint=false){
         '</div>'+(!forPrint?monthOpsForPeriod(row.worker,close.month).filter(isArchivedWorkerPayout).map(o=>'<button'+paidSlipAttr(o.id)+'>كشف الصرف · '+esc(dateDMY(o.date))+'</button>').join(''):'')+(!forPrint&&!c.ops.some(o=>o.type==='paid')?'<button onclick="openClosedAttendance(\''+esc(close.month)+'\','+i+')">تحديث البصمة / الغياب</button>':'')+
         (!forPrint&&db.workers.some(w=>w.id===row.worker)?'<button data-worker="'+esc(row.worker)+'" data-month="'+esc(close.month)+'" onclick="openWorkerPayrollMonth(this.dataset.worker,this.dataset.month)">فتح الحساب</button>':'')+
         (!forPrint&&c.remaining>0?'<button class="primary" onclick="openClosedWorkerPayment(\''+esc(close.month)+'\','+i+')">تسجيل صرف</button>':'')+'</div>';
-    }).join(''):'<p>ماكو عمال مستحقين في هاي الدورة.</p>')+
+    }).join(''):query?'<p>ماكو عامل يطابق البحث بهالشهر.</p>':'<p>ماكو عمال مستحقين في هاي الدورة.</p>')+
     (forPrint?'':'<button onclick="printWorkerClosedMonth()">عرض / طباعة الخلاصة</button>');
 }
 function workerCloseBreakdown(row,c,forPrint){
@@ -150,6 +153,7 @@ function startWorkerMonthClock(){
   window.addEventListener('pageshow',rollover);
   setInterval(rollover,15000);
 }
+function updateClosedWorkerSearch(value){closedWorkerQuery=value;drawWorkerClosedMonth();}
 function drawWorkerClosedMonth(){
   const select=$('workerClosedMonth'), close=workerCloseRecord(select?.value);
   if(close)$('workerClosedResults').innerHTML=workerClosedListHTML(close);
