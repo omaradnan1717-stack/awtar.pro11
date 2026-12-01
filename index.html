@@ -65,7 +65,7 @@ input[type=checkbox]{accent-color:#1455e8}
 @keyframes splashDot{0%,70%,100%{opacity:.55;transform:scale(.8)}35%{opacity:1;transform:scale(1.7)}}
 @keyframes splashGlow{from{opacity:.3;transform:scale(.9)}to{opacity:1;transform:scale(1.1)}}
 @media(prefers-reduced-motion:reduce){#awtar-welcome,#awtar-welcome *{animation:none!important;transition:none!important}#awtar-welcome .splash-word:after{display:none}}
-</style></head><body><section id="awtar-welcome" dir="rtl" aria-label="أهلاً بك في أوتار"><div class="splash-center"><div class="splash-word" dir="ltr" aria-label="AWTAR">AWTAR</div><div class="splash-accent"></div><h2 class="splash-greeting">أهلاً بك في أوتار</h2><p class="splash-caption">إدارة الرواتب والكادر</p></div><div class="splash-dots" aria-hidden="true"><i></i><i></i><i></i></div><div class="splash-footer">AWTAR STAFF</div><button id="awtar-welcome-enter" type="button" aria-label="تخطي الترحيب">تخطي ←</button></section><header><h1>AWTAR STAFF PRO</h1><p>إدارة موظفي مطعم وكافيه أوتار</p><div class="update-row no-print"><button type="button" id="awtar-update-button" onclick="updateAwtarApp(this)">↻ تحديث البرنامج</button><span id="awtar-update-status" role="status" aria-live="polite">AWTAR · وصولات السفري</span></div><div class="grid" id="summary"></div></header><nav class="tabs" id="tabs"></nav><main class="wrap" id="main"></main><div id="modalroot"></div><script src="./payroll-close.js?v=20261201-worker-deficit"></script><script>
+</style></head><body><section id="awtar-welcome" dir="rtl" aria-label="أهلاً بك في أوتار"><div class="splash-center"><div class="splash-word" dir="ltr" aria-label="AWTAR">AWTAR</div><div class="splash-accent"></div><h2 class="splash-greeting">أهلاً بك في أوتار</h2><p class="splash-caption">إدارة الرواتب والكادر</p></div><div class="splash-dots" aria-hidden="true"><i></i><i></i><i></i></div><div class="splash-footer">AWTAR STAFF</div><button id="awtar-welcome-enter" type="button" aria-label="تخطي الترحيب">تخطي ←</button></section><header><h1>AWTAR STAFF PRO</h1><p>إدارة موظفي مطعم وكافيه أوتار</p><div class="update-row no-print"><button type="button" id="awtar-update-button" onclick="updateAwtarApp(this)">↻ تحديث البرنامج</button><span id="awtar-update-status" role="status" aria-live="polite">AWTAR · وصولات السفري</span></div><div class="grid" id="summary"></div></header><nav class="tabs" id="tabs"></nav><main class="wrap" id="main"></main><div id="modalroot"></div><script src="./payroll-close.js?v=20261201-deficit-list"></script><script>
 const KEY='awtar_staff_pro_v4';
 let db, storage, revision, pendingSave=Promise.resolve();
 
@@ -976,6 +976,7 @@ render=function(){expenseOriginalRender();if(unlocked&&tab==='salaries'){
  if(month&&$('workerClosedMonth'))$('workerClosedMonth').value=month;
  drawWorkerClosedMonth();
  $('main').insertAdjacentHTML('afterbegin',workerPaidSlipsPanel());drawWorkerPaidSlips();
+ $('main').insertAdjacentHTML('afterbegin',payrollDeficitListPanel());
  }if(unlocked&&['salaries','delivery','workers'].includes(tab)){ $('main').insertAdjacentHTML('beforeend',paidExpensePanel());drawPaidExpense();}};
 
 let payrollTransferWindow=null,payrollTransferPayload=null;

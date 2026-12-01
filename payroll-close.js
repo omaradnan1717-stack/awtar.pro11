@@ -622,3 +622,38 @@ async function savePayrollDeficit(event){
   }
  }finally{payrollDeficitSaving=false;}
 }
+
+// Read-only list; the original confirmation handler is the only path that records a transfer.
+let payrollDeficitListMonth='';
+function currentPayrollDeficitListMonth(){
+ const now=payrollBaghdadDay().slice(0,7);
+ return payrollDeficitListMonth||(/^\d{4}-(0[1-9]|1[0-2])$/.test(period)&&period<=now?period:now);
+}
+function payrollDeficitListRows(month){
+ if(!unlocked)return '';
+ const closed=workerCloseRecord(month);
+ const known=new Set(closed?.rows.map(r=>r.worker)||(db.ops||[]).filter(op=>operationMonth(op)===month).map(op=>op.worker));
+ const rows=db.workers.filter(w=>!w.delivery&&(known.has(w.id)||eligibleInMonth(w,month)))
+  .map(w=>payrollDeficitState(w.id,month)).filter(Boolean)
+  .sort((a,b)=>compareWorkerDisplay(a.w,b.w));
+ if(!rows.length)return '<p class="muted">ماكو عجز غير مرحّل للعمال بهالشهر.</p>';
+ return '<p class="muted">عدد العمال: '+rows.length+' · مجموع العجز غير المرحّل: '+fmt(rows.reduce((total,s)=>total+s.amount,0))+'</p>'+
+  rows.map(s=>'<div class="item between"><div><strong>'+esc(s.row?.name||s.w.name)+'</strong>'+
+   '<div>العجز: '+fmt(s.amount)+'</div><div class="muted">المدوّر قبل الترحيل: '+fmt(s.balance)+'</div></div>'+
+   payrollDeficitButton(s.worker,month,s.c)+'</div>').join('');
+}
+function payrollDeficitListPanel(){
+ const month=currentPayrollDeficitListMonth(),now=payrollBaghdadDay().slice(0,7);
+ return '<section class="panel no-print" id="payrollDeficitList"><h2>قائمة عجز الرواتب</h2>'+
+  '<label for="payrollDeficitMonth">شهر العجز</label><input type="month" id="payrollDeficitMonth" max="'+esc(now)+'" value="'+esc(month)+'" onchange="changePayrollDeficitListMonth(this)">'+
+  '<div id="payrollDeficitListResults" aria-live="polite">'+payrollDeficitListRows(month)+'</div></section>';
+}
+function changePayrollDeficitListMonth(input){
+ const month=input.value,now=payrollBaghdadDay().slice(0,7);
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>now){
+  input.value=currentPayrollDeficitListMonth();return;
+ }
+ payrollDeficitListMonth=month;
+ const results=$('payrollDeficitListResults');
+ if(results)results.innerHTML=payrollDeficitListRows(month);
+}
