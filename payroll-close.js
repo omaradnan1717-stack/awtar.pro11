@@ -129,17 +129,17 @@ function workerMonthSelector(){
 }
 function workerClosedListHTML(close,forPrint=false){
   const rows=close.rows.map((row,i)=>({i,row,c:frozenWorkerTotals(row.worker,close.month)}));
-  const due=rows.reduce((t,x)=>t+Math.max(0,x.c.ops.some(o=>o.type==='paid') ? x.row.totals.remaining : x.c.remaining),0);
+  const due=rows.reduce((t,{c})=>t+Math.max(0,c.remaining+c.paid),0);
   const paid=rows.reduce((t,x)=>t+x.c.paid,0);
   const balance=rows.reduce((t,x)=>t+Math.max(0,x.c.remaining),0);
   const query=forPrint?'':normalizeWorkerName(closedWorkerQuery);
   const visible=query?rows.filter(({row})=>normalizeWorkerName(row.name).includes(query)):rows;
   return '<p>موعد الصرف المعتاد: '+esc(dateDMY(close.dueDate))+' · لا يتم الدفع تلقائياً.</p>'+
-    '<div class="grid">'+card('المستحق قبل صرف الدورة',due)+card('النقد المصروف للدورة',paid)+card('الباقي للصرف',balance)+'</div>'+
+    '<div class="grid">'+card('صافي المستحق بعد الغياب والاستقطاعات',due)+card('المدفوع فعلياً',paid)+card('المبلغ الجاهز للصرف',balance)+'</div>'+
     (visible.length?visible.map(({i,row,c})=>{
       const fresh=workerClosedPayouts(row.worker,close.month);
       return '<div class="item between"><div><strong>'+esc(row.name)+'</strong>'+
-        '<div>المصروف '+fmt(c.paid)+' · الباقي '+fmt(Math.max(0,c.remaining))+
+        '<div>حسم الغياب '+fmt(c.absence)+' · الجاهز للصرف '+fmt(Math.max(0,c.remaining))+' · المدفوع فعلياً '+fmt(c.paid)+
         (c.remaining<0?' · زائد عن المستحق '+fmt(-c.remaining):'')+'</div>'+
         payrollDeficitBadge(c)+workerCloseBreakdown(row,c,forPrint)+fresh.map(o=>'<div class="muted">'+esc(dateDMY(o.date))+' · صُرف '+fmt(o.amount)+
           (o.carriedInstallment?' · استقطاع من المدوّر '+fmt(o.carriedInstallment):'')+'</div>').join('')+
@@ -150,7 +150,7 @@ function workerClosedListHTML(close,forPrint=false){
     (forPrint?'':'<button onclick="printWorkerClosedMonth()">عرض / طباعة الخلاصة</button>');
 }
 function workerCloseBreakdown(row,c,forPrint){
-  const frozen=row.totals;
+  const frozen=c.ops.some(o=>o.type==='paid')?row.totals:c;
   const fields=[
     ['الراتب الشهري الأساسي',row.salary],['الراتب المستحق عن أيام العمل',frozen.earned],
     ['المكافآت',frozen.bonus],['السحوبات / السلف',frozen.advance],['السفريات / الأكل',frozen.safri],
@@ -194,6 +194,7 @@ function openClosedAttendance(month,index,editIndex){
   const state=closedAttendanceState(month,index);
   if(!state)return alert('البصمة مقفلة بعد تسجيل صرف راتب هذا العامل.');
   const {row,ops}=state, edit=ops[editIndex];
+  const totals=frozenWorkerTotals(row.worker,month);
   const start=row.start>month+'-01'?row.start:month+'-01';
   const next=shiftWorkerMonth(month,1)+'-01';
   const last=new Date(Date.parse(next+'T00:00:00Z')-86400000).toISOString().slice(0,10);
@@ -206,7 +207,7 @@ function openClosedAttendance(month,index,editIndex){
     '<label>تاريخ الغياب الفعلي</label><input type="date" name="workDate" required min="'+esc(start)+'" max="'+esc(end)+'" value="'+esc(edit?.date||end)+'">'+
     '<label>أيام الغياب</label><input type="number" name="days" min="0.5" step="0.5" required value="'+(edit?Number(edit.days):1)+'">'+
     '<label>ملاحظة (اختياري)</label><input name="reason" maxlength="200" value="'+esc(edit?.note||'')+'">'+
-    '<p class="muted">الحسم حسب أجر اليوم المثبّت عند الإقفال.</p>'+
+    '<p>حسم الغياب المسجّل: '+fmt(totals.absence)+' · المبلغ الجاهز للصرف: '+fmt(Math.max(0,totals.remaining))+'</p>'+
     '<button class="primary" type="submit">حفظ وإعادة حساب راتب هذا العامل</button>'+
     (edit?'<button type="button" onclick="removeClosedAttendance(this.form)">إلغاء هذا الغياب</button>':'')+'</form>');
 }
