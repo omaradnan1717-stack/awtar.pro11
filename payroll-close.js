@@ -20,9 +20,22 @@ function workerMonthLocked(w,month){
     (!w.delivery || workerCloseRecord(month)?.rows.some(row=>row.worker===w.id)) &&
     monthOpsForPeriod(w.id,month).some(o=>o.type==='paid');
 }
-function openWorkerPayrollMonth(worker,month){
-  if(!db.workers.some(w=>w.id===worker))return;
-  tab='workers';selected=worker;period=month;render();
+let workerPayrollReturn = null;
+let closedWorkerMonthSelection = '';
+function openWorkerPayrollMonth(worker,month,fromClosedList=false){
+  const record=db.workers.find(w=>w.id===worker);
+  if(!record)return;
+  workerPayrollReturn={tab,month};
+  if(fromClosedList)closedWorkerMonthSelection=month;
+  tab=workerTab(record);selected=worker;period=month;render();
+}
+function returnFromWorkerPayroll(){
+  if(workerPayrollReturn){
+    ({tab,month:period}=workerPayrollReturn);
+    workerPayrollReturn=null;
+  }
+  selected=null;
+  render();
 }
 function workerMonthTerms(w,month){
   return workerCloseRecord(month)?.rows.find(row=>row.worker===w.id) || w;
@@ -91,6 +104,11 @@ function workerClosedPayouts(id,month){
 function frozenWorkerTotals(id,month){
   const row=workerCloseRecord(month)?.rows.find(r=>r.worker===id);
   if(!row)return null;
+  const records=monthOpsForPeriod(id,month);
+  if(!records.some(o=>o.type==='paid')){
+    const totals=calculatePayroll(row,records,month);
+    return salaryRevisedTotals({...totals,remaining:Math.round(totals.remaining)},id,month);
+  }
   const payouts=workerClosedPayouts(id,month);
   const paid=sumWorkerPayouts(payouts,'amount'), withheld=sumWorkerPayouts(payouts,'carriedInstallment');
   return salaryRevisedTotals({...row.totals,paid:row.totals.paid+paid,deductions:row.totals.deductions+withheld,
@@ -111,7 +129,7 @@ function workerMonthSelector(){
 }
 function workerClosedListHTML(close,forPrint=false){
   const rows=close.rows.map((row,i)=>({i,row,c:frozenWorkerTotals(row.worker,close.month)}));
-  const due=rows.reduce((t,x)=>t+Math.max(0,x.row.totals.remaining),0);
+  const due=rows.reduce((t,x)=>t+Math.max(0,x.c.ops.some(o=>o.type==='paid') ? x.row.totals.remaining : x.c.remaining),0);
   const paid=rows.reduce((t,x)=>t+x.c.paid,0);
   const balance=rows.reduce((t,x)=>t+Math.max(0,x.c.remaining),0);
   const query=forPrint?'':normalizeWorkerName(closedWorkerQuery);
@@ -126,7 +144,7 @@ function workerClosedListHTML(close,forPrint=false){
         payrollDeficitBadge(c)+workerCloseBreakdown(row,c,forPrint)+fresh.map(o=>'<div class="muted">'+esc(dateDMY(o.date))+' · صُرف '+fmt(o.amount)+
           (o.carriedInstallment?' · استقطاع من المدوّر '+fmt(o.carriedInstallment):'')+'</div>').join('')+
         '</div>'+(!forPrint?monthOpsForPeriod(row.worker,close.month).filter(isArchivedWorkerPayout).map(o=>'<button'+paidSlipAttr(o.id)+'>كشف الصرف · '+esc(dateDMY(o.date))+'</button>').join(''):'')+(!forPrint&&!c.ops.some(o=>o.type==='paid')?'<button onclick="openClosedAttendance(\''+esc(close.month)+'\','+i+')">تحديث البصمة / الغياب</button>':'')+
-        (!forPrint&&db.workers.some(w=>w.id===row.worker)?'<button data-worker="'+esc(row.worker)+'" data-month="'+esc(close.month)+'" onclick="openWorkerPayrollMonth(this.dataset.worker,this.dataset.month)">فتح الحساب</button>':'')+
+        (!forPrint&&db.workers.some(w=>w.id===row.worker)?'<button data-worker="'+esc(row.worker)+'" data-month="'+esc(close.month)+'" onclick="openWorkerPayrollMonth(this.dataset.worker,this.dataset.month,true)">فتح الحساب</button>':'')+
         (!forPrint?payrollDeficitButton(row.worker,close.month,c):'')+(!forPrint&&c.remaining>0?'<button class="primary" onclick="openClosedWorkerPayment(\''+esc(close.month)+'\','+i+')">تسجيل صرف</button>':'')+'</div>';
     }).join(''):query?'<p>ماكو عامل يطابق البحث بهالشهر.</p>':'<p>ماكو عمال مستحقين في هاي الدورة.</p>')+
     (forPrint?'':'<button onclick="printWorkerClosedMonth()">عرض / طباعة الخلاصة</button>');
@@ -156,7 +174,10 @@ function startWorkerMonthClock(){
 function updateClosedWorkerSearch(value){closedWorkerQuery=value;drawWorkerClosedMonth();}
 function drawWorkerClosedMonth(){
   const select=$('workerClosedMonth'), close=workerCloseRecord(select?.value);
-  if(close)$('workerClosedResults').innerHTML=workerClosedListHTML(close);
+  if(close){
+    closedWorkerMonthSelection=close.month;
+    $('workerClosedResults').innerHTML=workerClosedListHTML(close);
+  }
 }
 function printWorkerClosedMonth(){
   const close=workerCloseRecord($('workerClosedMonth')?.value);
@@ -207,7 +228,7 @@ async function applyClosedAttendance(form,remove){
    days+sumWorkerPayouts(others,'days')>row.totals.eligibleDays||others.some(o=>o.date===date)))
     return alert('تأكد من تاريخ الدوام وأيام الغياب. إذا اليوم مسجل، عدّله بدل تكراره.');
   const replacement=remove?null:{...(edit||{id:crypto.randomUUID(),worker:row.worker,type:'absence'}),
-    date,days,amount:Number(row.salary||0)/30*days,manual:false,note:form.elements.reason.value.trim(),
+    date,payrollMonth:month,days,amount:Number(row.salary||0)/30*days,manual:false,note:form.elements.reason.value.trim(),
     priorMonthAttendanceUpdatedAt:payrollBaghdadDay()};
   const nextOps=edit?db.ops.flatMap(o=>o===edit?(replacement?[replacement]:[]):[o]):[...db.ops,replacement];
   const periodOps=nextOps.filter(o=>o.worker===row.worker&&operationMonth(o)===month&&!o.workerMonthPayout);
@@ -260,11 +281,16 @@ async function saveClosedWorkerPayment(event){
   const op={id:crypto.randomUUID(),worker:row.worker,type:'paid',date,amount,note:'صرف راتب شهر '+month,
     payrollMonth:month,workerMonthPayout:true,payrollGroup:'workers',payrollName:row.name,
     ...(installment?{carriedInstallment:installment}:{})};
-  op.paidStatementV1=closedPaidSlipStatement(row,op);
+  const {ops:records,...totals}=c;
+  const payoutRow=records.some(o=>o.type==='paid')?row:{...row,totals};
+  const workerMonthClosures=db.workerMonthClosures.map(entry=>entry===close
+    ? {...close,rows:close.rows.map(r=>r===row?payoutRow:r)}
+    : entry);
+  op.paidStatementV1=closedPaidSlipStatement(payoutRow,op);
   const reduce=person=>installment&&person.id===row.worker?{...person,carriedBalance:Number(person.carriedBalance)-installment}:person;
   closedPayoutSaving=true;
   try{
-    if(!await commitPayrollChange({...db,workers:db.workers.map(reduce),trash:db.trash.map(reduce),ops:[...db.ops,op]}))return;
+    if(!await commitPayrollChange({...db,workerMonthClosures,workers:db.workers.map(reduce),trash:db.trash.map(reduce),ops:[...db.ops,op]}))return;
     closeModal();
     render();
     if($('workerClosedMonth')){
