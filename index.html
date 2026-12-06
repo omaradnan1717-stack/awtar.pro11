@@ -304,6 +304,8 @@ function calculatePayroll(w,ops,payPeriod=period){
   ]:[
     ['العمال النشطون',active.length,false],
     ['الرواتب الأساسية',active.reduce((total,w)=>total+(Number(w.salary)||0),0),true],
+    ...(tab==='workers'?[['إجمالي رواتب العمال المتبقي للصرف',
+      unpaidWorkerSalaryRows(period).reduce((total,row)=>total+row.remaining,0),true]]:[]),
     ['السلف لهذا الشهر',sum('advance'),true],
     ['الخصومات لهذا الشهر',sum('deductions'),true],
     ['الغياب لهذا الشهر',sum('absence'),true],
