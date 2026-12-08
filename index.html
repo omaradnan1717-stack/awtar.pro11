@@ -361,10 +361,78 @@ async function saveGroupAdjustment(event){
  }finally{groupAdjustmentBusy=false;if(button.isConnected)button.disabled=false;}
 }
 
+let courierReportMonth='';
+function courierMonthlyReportRows(month){
+ const byId=new Map(), opsById=new Map(), ordinaryMonths=new Set(workerCloseRecord(month)?.rows.map(r=>r.worker)||[]);
+ for(const w of [...db.workers,...(db.trash||[])])if(!byId.has(w.id))byId.set(w.id,w);
+ const ordinary=o=>Boolean(o.paidStatementV1||o.workerMonthPayout||o.payrollGroup==='workers');
+ const deliveryEvidence=o=>!ordinary(o)&&(o.type==='orders'||o.type==='deliveryFee'||o.deliverySettlement===true||o.payrollGroup==='delivery');
+ for(const o of db.ops){
+  if(operationMonth(o)!==month||!o.worker)continue;
+  if(!opsById.has(o.worker))opsById.set(o.worker,[]);
+  opsById.get(o.worker).push(o);
+ }
+ const rows=[];
+ for(const [id,w] of byId){
+  const all=opsById.get(id)||[], explicit=all.filter(deliveryEvidence);
+  if(!w.delivery&&!explicit.length)continue;
+  const ops=all.filter(o=>!ordinary(o)&&(!o.closedWithoutPayment||o.type==='paid'));
+  const mixed=ordinaryMonths.has(id)||all.some(ordinary)||!w.delivery;
+  if(!ops.length&&!eligibleInMonth(w,month))continue;
+  // Historical role or fixed-rate provenance cannot be invented from a current profile.
+  if(mixed&&(fixedDeliverySalary(w)||!explicit.length||ops.some(o=>!deliveryEvidence(o)))) {
+   if(ops.length||explicit.length)rows.push({name:w.name,review:true});
+   continue;
+  }
+  const terms=w.delivery?w:{...w,delivery:true,salaryMode:'orders'};
+  const c=calculatePayroll(terms,ops,month), payouts=ops.filter(o=>o.type==='paid');
+  let cycleStart=0, discrepant=false;
+  if(deliveryByOrders(terms)){
+   for(const [i,o] of ops.entries()){
+    if(o.type!=='paid')continue;
+    const before=calculatePayroll(terms,ops.slice(cycleStart,i),month).remaining;
+    const settlement=o.deliverySettlement===true||(o.deliverySettlement===undefined&&Number(o.amount)>0&&Number(o.amount)===Math.round(before));
+    if(settlement){
+     if(Math.round(calculatePayroll(terms,ops.slice(cycleStart,i+1),month).remaining)!==0)discrepant=true;
+     cycleStart=i+1;
+    }
+   }
+  }
+  rows.push({name:w.name,fixed:fixedDeliverySalary(terms),count:c.orderCount,net:Math.round(c.remaining+c.paid),
+   paid:Math.round(c.paid),difference:Math.round(c.remaining),discrepant,payouts});
+ }
+ for(const [id,ops] of opsById)if(!byId.has(id)&&ops.some(deliveryEvidence))rows.push({name:ops.find(o=>deliveryEvidence(o)&&o.payrollName)?.payrollName||'حساب دلفري غير متوفر',review:true});
+ return rows.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
+}
+function openCourierMonthlyReport(month){
+ if(!unlocked||tab!=='delivery'||document.body.inert)return;
+ const current=payrollBaghdadDay().slice(0,7);
+ courierReportMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(month||'')?month:(courierReportMonth||shiftWorkerMonth(current,-1));
+ const reportMonth=courierReportMonth, rows=courierMonthlyReportRows(reportMonth), counted=rows.filter(r=>!r.review);
+ const number=n=>Number(n).toLocaleString('en-US'), total=k=>number(counted.reduce((sum,r)=>sum+r[k],0));
+ const tableRows=rows.map(r=>{
+  const name='<strong>'+esc(r.name||'مندوب بدون اسم')+'</strong>';
+  if(r.review)return '<tr><td>'+name+'</td><td colspan="7">حركات تحتاج مراجعة لتحديد حسابها. ما داخلة بالمجموع.</td></tr>';
+  const notes=r.discrepant?'فرق تسوية يحتاج مراجعة':r.difference<0?'رصيد سالب للمراجعة':'—';
+  return '<tr><td>'+name+'</td><td>'+(r.fixed?'راتب ثابت':'حسب الطلبات')+'</td><td>'+number(r.count)+'</td><td>'+number(r.net)+'</td><td>'+number(r.paid)+'</td><td>'+number(r.difference)+'</td><td>'+
+   (r.payouts.map(p=>'<div><bdi>'+esc(dateDMY(p.date))+'</bdi>: '+number(Number(p.amount)||0)+'</div>').join('')||'—')+'</td><td>'+notes+'</td></tr>';
+ }).join('');
+ const sheet='<div class="statement-sheet" id="statementSheet" dir="rtl"><div class="statement-head"><h2>'+esc(db.config.business||'مطعم وكافيه أوتار')+
+  '</h2><h1>كشف رواتب الدلفري الشهري</h1><p>شهر الراتب: <bdi>'+reportMonth.slice(5)+'/'+reportMonth.slice(0,4)+'</bdi></p></div>'+
+  '<div style="overflow-x:auto"><table class="statement-table"><thead><tr><th>المندوب</th><th>طريقة الحساب</th><th>الطلبات</th><th>الصافي قبل الصرف</th><th>المصروف المسجّل</th><th>الفرق</th><th>تواريخ الدفعات ومبالغها</th><th>المراجعة</th></tr></thead><tbody>'+
+  (tableRows||'<tr><td colspan="8">ماكو حركات دلفري بهذا الشهر.</td></tr>')+
+  '</tbody><tfoot><tr><th colspan="2">المجموع</th><th>'+total('count')+'</th><th>'+total('net')+'</th><th>'+total('paid')+'</th><th>'+total('difference')+
+  '</th><th colspan="2">'+(rows.length-counted.length?number(rows.length-counted.length)+' حساب للمراجعة':'')+'</th></tr></tfoot></table></div>'+
+  '<p class="statement-note">المبالغ بالدينار العراقي. الفرق هو الصافي ناقص الصرف المسجّل، مو أمر دفع. فرق دورة متسوّية يحتاج مراجعة. هذا كشف للعرض فقط.</p></div>';
+ modal('<div class="between no-print"><button type="button" onclick="closeModal()">إغلاق ×</button></div>'+
+  '<label for="courierMonthlyMonth">شهر الراتب</label><input type="month" id="courierMonthlyMonth" value="'+reportMonth+'" onchange="if(this.value)openCourierMonthlyReport(this.value)">'+
+  sheet+'<div class="actions no-print"><button type="button" class="primary" onclick="printStatement()">طباعة / حفظ PDF</button></div>');
+}
+
 function workersView(){
   const delivery=tab==='delivery';
   return `<section class="panel"><div class="between"><h2>${delivery?'سجل الدلفري':'سجل العمال'}</h2><button class="primary" onclick="editWorker()">${delivery?'+ إضافة عامل دلفري':'+ إضافة عامل'}</button></div>
-    <button type="button" class="primary" style="width:100%;margin:12px 0;padding:17px" onclick="preparePayrollStatements()">إرسال كشوفات للجميع · واتساب</button><button class="primary" onclick="openGroupAdjustment()">خصم أو إكرامية جماعية</button>${delivery?'':monthPicker()}<label for="search">بحث عن عامل</label>
+    <button type="button" class="primary" style="width:100%;margin:12px 0;padding:17px" onclick="preparePayrollStatements()">إرسال كشوفات للجميع · واتساب</button><button class="primary" onclick="openGroupAdjustment()">خصم أو إكرامية جماعية</button>${delivery?'<p><button type="button" class="primary" onclick="openCourierMonthlyReport()">كشف رواتب الدلفري الشهري</button></p>':monthPicker()}<label for="search">بحث عن عامل</label>
     <input type="search" placeholder="اكتب اسم العامل أو رقمه" id="search" value="${esc(workerSearch[tab])}" oninput="filterWorkers()">
     <div id="workerlist" aria-live="polite">${workerList(false)}</div>
   </section><section class="panel"><h3>العمال المنتهية خدماتهم</h3><div id="formerWorkerList" aria-live="polite">${workerList(true)}</div></section>`;
