@@ -647,39 +647,78 @@ function scanHomography(points){
  for(let i=0;i<8;i++)if(i!==k){const f=m[i][k];for(let j=k;j<9;j++)m[i][j]-=f*m[k][j];}}
  return m.map(r=>r[8]);
 }
-function scanWarp(source,points,enhance){
+function safriScanSize(width,height){
+ const scale=Math.min(1,2600/Math.max(width,height),Math.sqrt(3000000/(width*height)));
+ return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))];
+}
+function safriScanTone(p,w,h,mode){
+ if(mode==='original')return;
+ const hist=new Uint32Array(256),tone=new Uint8Array(w*h);
+ for(let i=0,k=0;i<tone.length;i++,k+=4){
+   const y=(77*p[k]+150*p[k+1]+29*p[k+2]+128)>>8;
+   tone[i]=y;if(i%7===0)hist[y]++;
+ }
+ const samples=Math.ceil(tone.length/7);
+ const percentile=f=>{let sum=0;for(let i=0;i<256;i++){sum+=hist[i];if(sum>=Math.ceil(samples*f))return i;}return 255;};
+ const dark=percentile(.02),paper=percentile(.91);
+ const boost=paper-dark>=24?Math.min(mode==='mono'?1.65:1.38,215/(paper-dark)):1;
+ const offset=paper>=60?Math.max(0,Math.min(32,(242-paper)*.62)):0;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x,k=i*4,v=tone[i];
+   const soft=(tone[x>0?i-1:i]+tone[x<w-1?i+1:i]+tone[y>0?i-w:i]+tone[y<h-1?i+w:i])/4;
+   const sharpen=Math.min(18,Math.max(-18,(v-soft)*.42));
+   const next=Math.round(paper+(v-paper)*boost+offset+sharpen);
+   if(mode==='mono')p[k]=p[k+1]=p[k+2]=next;
+   else {const delta=next-v;p[k]+=delta;p[k+1]+=delta;p[k+2]+=delta;}
+ }
+}
+function scanWarp(source,points,mode){
  for(let i=0;i<4;i++){const a=points[i],b=points[(i+1)%4],c=points[(i+2)%4];if((b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)<20)throw Error('خلّي الزوايا بالترتيب حول الوصل بدون تقاطع');}
  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
- const w=Math.round(Math.max(dist(points[0],points[1]),dist(points[3],points[2]))),h=Math.round(Math.max(dist(points[0],points[3]),dist(points[1],points[2])));
- if(w<30||h<30)throw Error('المساحة صغيرة؛ وسّع حدود الوصل');
- const out=document.createElement('canvas');out.width=w;out.height=h;
- const ctx=out.getContext('2d'),src=source.getContext('2d').getImageData(0,0,source.width,source.height),dst=ctx.createImageData(w,h),a=scanHomography(points);
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const u=x/(w-1),v=y/(h-1),z=a[6]*u+a[7]*v+1;
- const sx=Math.max(0,Math.min(source.width-1,(a[0]*u+a[1]*v+a[2])/z)),sy=Math.max(0,Math.min(source.height-1,(a[3]*u+a[4]*v+a[5])/z)),ix=Math.floor(sx),iy=Math.floor(sy),fx=sx-ix,fy=sy-iy,k=(y*w+x)*4;
- for(let c=0;c<3;c++){const at=(xx,yy)=>src.data[(Math.min(source.height-1,yy)*source.width+Math.min(source.width-1,xx))*4+c];
- let n=at(ix,iy)*(1-fx)*(1-fy)+at(ix+1,iy)*fx*(1-fy)+at(ix,iy+1)*(1-fx)*fy+at(ix+1,iy+1)*fx*fy;dst.data[k+c]=enhance?Math.max(0,Math.min(255,(n-128)*1.18+140)):n;}dst.data[k+3]=255;}
- ctx.putImageData(dst,0,0);return out;
+ const width=Math.max(dist(points[0],points[1]),dist(points[3],points[2])),height=Math.max(dist(points[0],points[3]),dist(points[1],points[2]));
+ if(width<30||height<30)throw Error('المساحة صغيرة؛ وسّع حدود الوصل');
+ const [w,h]=safriScanSize(width,height),out=document.createElement('canvas');out.width=w;out.height=h;
+ const ctx=out.getContext('2d'),pixels=source.getContext('2d').getImageData(0,0,source.width,source.height).data,dst=ctx.createImageData(w,h),a=scanHomography(points),p=dst.data,sw=source.width,sh=source.height;
+ for(let y=0;y<h;y++){
+   const v=y/(h-1),s0=a[1]*v+a[2],s1=a[4]*v+a[5],z0=a[7]*v+1;
+   for(let x=0;x<w;x++){
+     const u=x/(w-1),z=a[6]*u+z0,sx=Math.max(0,Math.min(sw-1,(a[0]*u+s0)/z)),sy=Math.max(0,Math.min(sh-1,(a[3]*u+s1)/z)),ix=Math.floor(sx),iy=Math.floor(sy),fx=sx-ix,fy=sy-iy,k=(y*w+x)*4;
+     const i00=(iy*sw+ix)*4,i10=ix<sw-1?i00+4:i00,i01=iy<sh-1?i00+sw*4:i00,i11=iy<sh-1?i10+sw*4:i10;
+     for(let c=0;c<3;c++)p[k+c]=(pixels[i00+c]+(pixels[i10+c]-pixels[i00+c])*fx)*(1-fy)+(pixels[i01+c]+(pixels[i11+c]-pixels[i01+c])*fx)*fy;
+     p[k+3]=255;
+   }
+ }
+ safriScanTone(p,w,h,mode);ctx.putImageData(dst,0,0);return out;
 }
 function openSafriScanner(source,form){
- const root=document.createElement('div');root.className='overlay';root.style.zIndex='100002';root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-label','سكانر وصل السفري');
- root.innerHTML='<div class="modal" dir="rtl"><h2>سكانر وصل السفري</h2><p>اسحب الدوائر الأربع على زوايا الوصل، ثم اضغط قص ومعاينة.</p><canvas style="width:100%;display:block;touch-action:none;direction:ltr;border-radius:8px"></canvas><label><input type="checkbox" style="width:auto" checked> تحسين وضوح الوصل</label><p role="status"></p><div class="actions"><button type="button" data-action="preview" class="primary">قص ومعاينة</button><button type="button" data-action="reset">إعادة التحديد</button><button type="button" data-action="save" class="primary" disabled>اعتماد الصورة</button><button type="button" data-action="cancel">إلغاء</button></div></div>';
+ const root=document.createElement('div');root.className='overlay';root.style.zIndex='100002';root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-label','سكنر وصل السفري');
+ root.innerHTML='<div class="modal" dir="rtl"><h2>سكنر وصل السفري</h2><p>حدّد الزوايا الأربع، وبعدها قص الوصل وكبّره حتى تتأكد من الأرقام.</p><div data-scan-frame style="overflow:auto;max-height:50vh;direction:ltr"><canvas style="width:100%;height:auto;display:block;touch-action:none;direction:ltr;border-radius:8px"></canvas></div><label>طريقة العرض<select data-scan-mode><option value="color">ألوان محسّنة</option><option value="mono">نص أوضح (تدرّج رمادي)</option><option value="original">ألوان الأصل بدون تحسين</option></select></label><p role="status"></p><div class="actions"><button type="button" data-action="preview" class="primary">قص ومعاينة</button><button type="button" data-action="zoom" aria-pressed="false" disabled>تكبير المعاينة</button><button type="button" data-action="reset">إعادة التحديد</button><button type="button" data-action="save" class="primary" disabled>اعتماد الصورة</button><button type="button" data-action="cancel">إلغاء</button></div></div>';
  document.body.append(root);
- const cv=root.querySelector('canvas'),cx=cv.getContext('2d'),status=root.querySelector('[role=status]'),save=root.querySelector('[data-action=save]'),enhance=root.querySelector('input');
- cv.width=source.width;cv.height=source.height;let points,drag=-1,result=null;
- const draw=()=>{cx.clearRect(0,0,cv.width,cv.height);cx.drawImage(result||source,0,0,cv.width,cv.height);if(result)return;
+ const cv=root.querySelector('canvas'),cx=cv.getContext('2d'),status=root.querySelector('[role=status]'),save=root.querySelector('[data-action=save]'),mode=root.querySelector('[data-scan-mode]'),zoom=root.querySelector('[data-action=zoom]'),frame=root.querySelector('[data-scan-frame]');
+ let points,drag=-1,result=null,zoomed=false;
+ const draw=()=>{
+ const image=result||source;
+ if(cv.width!==image.width||cv.height!==image.height){cv.width=image.width;cv.height=image.height;}
+ const frameWidth=frame.clientWidth||300;
+ cv.style.width=result?(zoomed?(frameWidth*2)+'px':'100%'):Math.min(frameWidth,Math.max(1,window.innerHeight*.48*image.width/image.height))+'px';
+ cv.style.margin='0 auto';cv.style.touchAction=result?'pan-x pan-y':'none';
+ cx.clearRect(0,0,cv.width,cv.height);cx.drawImage(image,0,0);if(result)return;
  cx.fillStyle='#0006';cx.beginPath();cx.rect(0,0,cv.width,cv.height);cx.moveTo(points[0].x,points[0].y);for(let i=3;i>=0;i--)cx.lineTo(points[i].x,points[i].y);cx.closePath();cx.fill('evenodd');
  const r=cv.width/22;cx.strokeStyle='#00ddff';cx.lineWidth=cv.width/200;cx.beginPath();points.forEach((p,i)=>i?cx.lineTo(p.x,p.y):cx.moveTo(p.x,p.y));cx.closePath();cx.stroke();
  points.forEach((p,i)=>{cx.beginPath();cx.arc(p.x,p.y,r,0,Math.PI*2);cx.fillStyle='#1455e8';cx.fill();cx.strokeStyle='#fff';cx.stroke();cx.fillStyle='#fff';cx.font='bold '+r+'px sans-serif';cx.textAlign='center';cx.textBaseline='middle';cx.fillText(i+1,p.x,p.y);});};
- const reset=()=>{result=null;save.disabled=true;points=[{x:0,y:0},{x:cv.width-1,y:0},{x:cv.width-1,y:cv.height-1},{x:0,y:cv.height-1}];status.textContent='حدد الزوايا يدوياً على حدود الورقة.';draw();};
+ const setZoom=value=>{zoomed=value;zoom.textContent=value?'تصغير المعاينة':'تكبير المعاينة';zoom.setAttribute('aria-pressed',String(value));if(!value)frame.scrollLeft=frame.scrollTop=0;};
+ const reset=()=>{result=null;save.disabled=zoom.disabled=true;setZoom(false);points=[{x:0,y:0},{x:source.width-1,y:0},{x:source.width-1,y:source.height-1},{x:0,y:source.height-1}];status.textContent='حدد الزوايا يدوياً على حدود الورقة.';draw();};
  const pos=e=>{const r=cv.getBoundingClientRect();return {x:Math.max(0,Math.min(cv.width-1,(e.clientX-r.left)*cv.width/r.width)),y:Math.max(0,Math.min(cv.height-1,(e.clientY-r.top)*cv.height/r.height))};};
  cv.onpointerdown=e=>{if(result)return;const p=pos(e);drag=points.reduce((best,q,i)=>Math.hypot(q.x-p.x,q.y-p.y)<Math.hypot(points[best].x-p.x,points[best].y-p.y)?i:best,0);cv.setPointerCapture(e.pointerId);points[drag]=p;draw();};
  cv.onpointermove=e=>{if(drag<0)return;points[drag]=pos(e);draw();};cv.onpointerup=cv.onpointercancel=()=>{drag=-1;};
- enhance.onchange=()=>{if(result){result=null;save.disabled=true;draw();}};
- root.querySelector('[data-action=preview]').onclick=()=>{try{result=scanWarp(source,points,enhance.checked);draw();save.disabled=false;status.textContent='معاينة الوصل بعد القص وتصحيح الميلان. اضغط اعتماد الصورة أو إعادة التحديد.';}catch(e){status.textContent=e.message;}};
+ const preview=()=>{try{result=scanWarp(source,points,mode.value);draw();save.disabled=zoom.disabled=false;status.textContent='راجع الأرقام بالمعاينة قبل اعتماد الصورة.';}catch(e){result=null;save.disabled=zoom.disabled=true;setZoom(false);draw();status.textContent=e.message;}};
+ mode.onchange=()=>{if(result)preview();};
+ zoom.onclick=()=>{if(result){setZoom(!zoomed);draw();}};
+ root.querySelector('[data-action=preview]').onclick=preview;
  root.querySelector('[data-action=reset]').onclick=reset;
  const previous=document.activeElement;const close=()=>{root.remove();if(previous?.isConnected)previous.focus();};
  root.querySelector('[data-action=cancel]').onclick=close;
- save.onclick=()=>{if(!result||!form.isConnected){close();return;}form.receiptImage=result.toDataURL('image/jpeg',.9);form.querySelector('#safriReceiptPreview').innerHTML='<img alt="وصل السفري بعد المسح" style="max-width:100%;max-height:220px;object-fit:contain">';form.querySelector('#safriReceiptPreview img').src=form.receiptImage;form.querySelector('#safriReceiptStatus').textContent='تم تجهيز الوصل؛ اضغط حفظ العملية.';close();};
+ save.onclick=()=>{if(!result||!form.isConnected){close();return;}let url=result.toDataURL('image/jpeg',.94);for(const q of [.9,.85,.8]){if(url.length<=1200000)break;url=result.toDataURL('image/jpeg',q);}if(!url.startsWith('data:image/jpeg;base64,')){status.textContent='تعذّر تجهيز الصورة. جرّب لقطة ثانية.';return;}form.receiptImage=url;form.querySelector('#safriReceiptPreview').innerHTML='<img alt="وصل السفري بعد المسح" style="max-width:100%;max-height:220px;object-fit:contain">';form.querySelector('#safriReceiptPreview img').src=url;form.querySelector('#safriReceiptStatus').textContent='تم تجهيز الوصل؛ اضغط حفظ العملية.';close();};
  root.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};reset();root.querySelector('button').focus();
 }
 async function readSafriReceipt(input){
@@ -688,7 +727,7 @@ async function readSafriReceipt(input){
  const buttons=[...form.querySelectorAll('button')],states=buttons.map(b=>b.disabled);buttons.forEach(b=>b.disabled=true);
  const status=form.querySelector('#safriReceiptStatus');status.textContent='جارٍ تجهيز صورة الوصل…';const url=URL.createObjectURL(file);
  try{const im=new Image();await new Promise((resolve,reject)=>{im.onload=resolve;im.onerror=reject;im.src=url;});
- const scale=Math.min(1,1800/Math.max(im.naturalWidth,im.naturalHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));
+ const [width,height]=safriScanSize(im.naturalWidth,im.naturalHeight),canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
  const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0,canvas.width,canvas.height);
  if(form.isConnected){status.textContent='حدد حدود الوصل في السكانر.';openSafriScanner(canvas,form);}
  }catch(error){if(form.isConnected)status.textContent='تعذّر فتح الصورة. جرّب صورة ثانية.';}finally{URL.revokeObjectURL(url);buttons.forEach((b,i)=>b.disabled=states[i]);}
