@@ -460,6 +460,7 @@ function workerList(former){
     </div><div class="worker-list-actions">
       ${w.documents?.workerPhoto?`<img class="worker-list-photo" src="${esc(w.documents.workerPhoto)}" width="40" height="40" loading="lazy" alt="">`:''}
       ${workerCallControl(w)}
+      ${tab==='workers' && !former ? `<button type="button" data-fast-safri-worker="${esc(w.id)}" onclick="openFastSafri(this)" aria-label="إضافة سفري لـ ${esc(w.name)}">+ سفري</button>` : ''}
       <button onclick="selected='${w.id}';render();scrollTo(0,0)">${former?'فتح الملف':'فتح الحساب ←'}</button>
     </div></div>`).join('');
 }
@@ -705,7 +706,16 @@ function updateCarriedPayment(form){
    :0;
  form.querySelector('[data-carried-payment]').textContent='الاستقطاع: '+fmt(installment)+' · صافي المصروف: '+fmt(Math.max(0,Number(form.elements.amount.value)-installment));
 }
-function openOp(type,id,shiftRate){let w=db.workers.find(x=>x.id===selected),o=db.ops.find(x=>x.id===id)||{};
+function openFastSafri(button){
+  const workerId=button.dataset.fastSafriWorker;
+  const worker=db.workers.find(w=>w.id===workerId && !w.delivery && w.active!==false);
+  if(tab!=='workers'||selected||!worker||document.body.inert)return;
+  const before=document.querySelector('#modalroot form');
+  openOp('safri','','',worker.id);
+  const form=document.querySelector('#modalroot form');
+  if(form && form!==before)form.dataset.fastSafriWorker=worker.id;
+}
+function openOp(type,id,shiftRate,workerId=selected){let w=db.workers.find(x=>x.id===workerId),o=db.ops.find(x=>x.id===id)||{};
  if(!w)return;
  if(type==='paid'&&!id&&!w.delivery){
   const close=workerCloseRecord(period),index=close?.rows.findIndex(row=>row.worker===w.id);
@@ -719,13 +729,17 @@ function openOp(type,id,shiftRate){let w=db.workers.find(x=>x.id===selected),o=d
    ? [period+'-'+String(lastDayOfPeriod).padStart(2,'0'),terms.endDate].filter(Boolean).sort()[0]
    : '';
  let d=(o.date||absenceDate||((!w.delivery||type==='paid')&&todayISO().slice(0,7)!==period?period+'-'+String(new Date(Number(period.slice(0,4)),Number(period.slice(5)),0).getDate()).padStart(2,'0'):todayISO())).split('-'),days=o.days||1,auto=Number(terms.salary)/30*days;const shiftLabel=shiftRate===3000?'شفت واحد':'شفتين';modal(`<div class="between"><h2>${id?'تعديل':'تسجيل'} ${shiftRate?shiftLabel:names[type]} - ${esc(w.name)}</h2><button onclick="closeModal()">إغلاق ×</button></div><form data-payroll-month="${priorWorkerAbsence?period:''}" onsubmit="saveOp(event,'${type}','${id||''}')"><label>التاريخ</label><div class="dategrid"><input name="day" type="number" min="1" max="31" value="${+d[2]}"><input name="month" type="number" min="1" max="12" value="${+d[1]}" oninput="updateAbsencePreview(this.form)" ${priorWorkerAbsence?'readonly':''}><input name="year" type="number" min="2020" max="2100" value="${+d[0]}" oninput="updateAbsencePreview(this.form)" ${priorWorkerAbsence?'readonly':''}></div>${type==='absence'?`<label>عدد أيام الغياب</label><input name="days" type="number" min="0.5" step="0.5" value="${days}" oninput="updateAbsencePreview(this.form)"><div class="muted"><span id="absenceHint">أساس احتساب أجر اليوم: 30 يوم | الخصم التلقائي: ${fmt(auto)}</span></div><label><input id="manual" type="checkbox" style="width:auto" onchange="updateAbsencePreview(this.form)" ${o.manual?'checked':''}> تعديل قيمة الخصم يدوياً</label>`:''}${type==='orders'?orderFields(o):type==='deliveryFee'?`<label>عدد الأيام</label><input name="days" type="number" min="1" step="1" required value="${o.days??''}" oninput="updateDeliveryPreview(this.form)">${shiftRate?`<p class="muted">${shiftLabel} · ${fmt(shiftRate)} باليوم</p><input type="hidden" name="rate" value="${shiftRate}">`:`<label>النسبة لليوم</label><select name="rate" onchange="updateDeliveryPreview(this.form)"><option value="3000">3,000 د.ع (شفت واحد)</option><option value="5000" ${o.rate===5000?'selected':''}>5,000 د.ع (شفتين)</option>${o.rate===6000?'<option value="6000" selected>6,000 د.ع (التسعيرة السابقة)</option>':''}</select>`}`:''}${type==='safri'?`<label>اسم الوجبة / الأكل *</label><input name="meal" required maxlength="120" value="${esc(o.meal||'')}" placeholder="مثلاً: وجبة غداء">${safriReceiptFields(o)}`:''}<label>${type==='orders'||type==='deliveryFee'?'الإجمالي بالدينار':type==='paid'?(!id&&availableCarriedInstallment(w)>0?'مبلغ الراتب قبل استقطاع القسط':'المبلغ المصروف'):type==='absence'?'قيمة خصم الغياب بالدينار':'المبلغ بالدينار *'}</label><input id="amount" name="amount" type="number" min="0" required ${type==='paid'&&!id&&availableCarriedInstallment(w)>0?'oninput="updateCarriedPayment(this.form)"':''} ${type==='orders'||type==='deliveryFee'?'readonly':''} value="${o.amount??(type==='absence'?Math.round(auto):type==='paid'?Math.max(0,calc(w).remaining):'')}">${type==='paid'&&!id&&availableCarriedInstallment(w)>0?`<label><input type="checkbox" name="withholdCarried" style="width:auto" onchange="updateCarriedPayment(this.form)"> استقطع من المدوّر · حتى ${fmt(availableCarriedInstallment(w))} لهذه الدورة</label><p class="muted" data-carried-payment aria-live="polite"></p>`:''}<label>الملاحظات / السبب</label><textarea name="note">${esc(o.note||'')}</textarea>${type==='paid'?`<p class="muted">المتبقي قبل الصرف: ${fmt(calc(w).remaining+(id?Number(o.amount):0))}. ${deliveryByOrders(w)&&!id?'حفظ مبلغ الصرف يقفل الحساب الحالي ويبدأ دورة جديدة من صفر. يبقى المبلغ المصروف في السجل.':'يمكن تسجيل صرف جزئي.'}</p>`:''}<p><button class="primary" type="submit">${type==='paid'?'تأكيد الصرف':'حفظ العملية'}</button></p></form>`);if(type==='safri')document.querySelector('#modalroot form').receiptImage=o.receipt||'';if(type==='orders')updateOrderTotals(document.querySelector('#modalroot form'));if(type==='paid'){const form=document.querySelector('#modalroot form');if(form.elements.withholdCarried)updateCarriedPayment(form);}}function updateAbsencePreview(f){if(!f||!f.elements.days)return;let y=+f.elements.year.value,m=+f.elements.month.value,days=new Date(y,m,0).getDate(),count=+f.elements.days.value,w=db.workers.find(x=>x.id===selected);if(!w||!days||!Number.isFinite(count))return;let amount=Math.round(Number(workerMonthTerms(w,String(y)+'-'+String(m).padStart(2,'0')).salary)/30*count),hint=document.getElementById('absenceHint');if(hint)hint.textContent='أساس احتساب أجر اليوم: 30 يوم | الخصم التلقائي: '+fmt(amount);if(!f.querySelector('#manual')?.checked)f.elements.amount.value=amount}
-async function saveOp(e,type,id){e.preventDefault();let f=e.target,year=+f.year.value,month=+f.month.value,day=+f.day.value,date=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;if(new Date(date+'T12:00:00').getDate()!==day||new Date(date+'T12:00:00').getMonth()+1!==month){alert('التاريخ غير صحيح');return}let amount=+f.amount.value;
-  const workerForDate=db.workers.find(w=>w.id===selected);
+async function saveOp(e,type,id){e.preventDefault();let f=e.target;
+  const fastId=type==='safri'&&!id?f.dataset.fastSafriWorker:'';
+  if(fastId&&(tab!=='workers'||selected||!db.workers.some(w=>w.id===fastId&&!w.delivery&&w.active!==false)))return;
+  const operationWorkerId=fastId||selected;
+  let year=+f.year.value,month=+f.month.value,day=+f.day.value,date=`${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;if(new Date(date+'T12:00:00').getDate()!==day||new Date(date+'T12:00:00').getMonth()+1!==month){alert('التاريخ غير صحيح');return}let amount=+f.amount.value;
+  const workerForDate=db.workers.find(w=>w.id===operationWorkerId);
   const targetMonth=f.dataset.payrollMonth||period;
   if(!workerForDate?.delivery&&targetMonth<payrollBaghdadDay().slice(0,7)&&date.slice(0,7)!==targetMonth)
     return alert('اختَر تاريخ الحركة ضمن شهر الرواتب المحدد.');
   const terms=workerForDate&&workerMonthTerms(workerForDate,date.slice(0,7));
-  const previousOp=db.ops.find(o=>o.id===id&&o.worker===selected);
+  const previousOp=db.ops.find(o=>o.id===id&&o.worker===operationWorkerId);
   if(workerMonthLocked(workerForDate,date.slice(0,7))||(previousOp&&workerMonthLocked(workerForDate,operationMonth(previousOp))))
     return alert('حركات الراتب مقفلة بعد تسجيل الصرف.');
   if(type==='paid'&&!previousOp&&workerForDate&&!workerForDate.delivery&&salaryRevisions(workerForDate.id,date.slice(0,7)).length){
@@ -734,7 +748,7 @@ async function saveOp(e,type,id){e.preventDefault();let f=e.target,year=+f.year.
   const statementPeriod=f.dataset.statementPeriod;
   if(statementPeriod&&date.slice(0,7)!==statementPeriod){alert('اختَر تاريخ صرف ضمن دورة الكشف '+statementPeriod);return;}
   if(type==='paid'&&amount<=0&&!db.ops.some(o=>o.id===id&&o.type==='paid'&&o.carriedInstallment&&o.amount===0)){alert('أدخل مبلغ صرف أكبر من صفر');return;}
-  const existing=db.ops.find(x=>x.id===id&&x.worker===selected&&x.type===type);
+  const existing=db.ops.find(x=>x.id===id&&x.worker===operationWorkerId&&x.type===type);
   if(id&&!existing)return;
   const calculated=type==='deliveryFee';
   const orders=type==='orders'?orderTotals(f):null;
@@ -742,7 +756,7 @@ async function saveOp(e,type,id){e.preventDefault();let f=e.target,year=+f.year.
     const valid=orders.breakdown.every(({rate,count})=>
       Number.isSafeInteger(rate)&&rate>0&&
       Number.isSafeInteger(count)&&count>0);
-    if(!db.workers.find(w=>w.id===selected)?.delivery||!valid||
+    if(!db.workers.find(w=>w.id===operationWorkerId)?.delivery||!valid||
        !Number.isSafeInteger(orders.count)||orders.count<1||!Number.isSafeInteger(orders.amount)){
       alert('أضف مبلغ وصل واحد على الأقل وتأكد من المبالغ');return;
     }
@@ -751,15 +765,15 @@ async function saveOp(e,type,id){e.preventDefault();let f=e.target,year=+f.year.
   const count=calculated?Number(f.elements.days.value):0;
   const rate=calculated?Number(f.elements.rate.value):0;
   if(calculated){
-    if(!db.workers.find(w=>w.id===selected)?.delivery||!Number.isSafeInteger(count)||count<1||
+    if(!db.workers.find(w=>w.id===operationWorkerId)?.delivery||!Number.isSafeInteger(count)||count<1||
        !Number.isSafeInteger(rate)||rate<1||(type==='deliveryFee'&&![3000,5000].includes(rate)&&!(rate===6000&&existing?.rate===6000))||
        !Number.isSafeInteger(count*rate)){
       alert('تأكد من العدد والقيمة');return;
     }
     amount=count*rate;
   }
-  if(type==='absence'&&!f.querySelector('#manual').checked){amount=Number(terms?.salary||0)/30*(+f.days.value)}if(type==='absence'&&(!(Number(f.days.value)>0)||Number(f.days.value)>new Date(year,month,0).getDate())){alert('عدد أيام الغياب غير صحيح');return}if(type==='absence'){let w=terms,lastDay=new Date(year,month,0).getDate(),first=date.slice(0,7)+'-01',last=date.slice(0,7)+'-'+String(lastDay).padStart(2,'0'),from=w.start&&w.start>first?w.start:first,to=w.endDate&&w.endDate<last?w.endDate:last,eligibleDays=from<=to?(Date.UTC(+to.slice(0,4),+to.slice(5,7)-1,+to.slice(8,10))-Date.UTC(+from.slice(0,4),+from.slice(5,7)-1,+from.slice(8,10)))/86400000+1:0,other=db.ops.filter(x=>x.worker===selected&&x.type==='absence'&&x.id!==id&&operationMonth(x)===date.slice(0,7)).reduce((a,x)=>a+(Number(x.days)||0),0);if(date<from||date>to||other+Number(f.days.value)>eligibleDays){alert('الغياب خارج فترة خدمة العامل أو يتجاوز أيام استحقاقه بالشهر');return}}if(amount<0||!Number.isFinite(amount)){alert('المبلغ غير صحيح');return}
-  const operation={...(existing||{id:crypto.randomUUID(),worker:selected,type}),
+  if(type==='absence'&&!f.querySelector('#manual').checked){amount=Number(terms?.salary||0)/30*(+f.days.value)}if(type==='absence'&&(!(Number(f.days.value)>0)||Number(f.days.value)>new Date(year,month,0).getDate())){alert('عدد أيام الغياب غير صحيح');return}if(type==='absence'){let w=terms,lastDay=new Date(year,month,0).getDate(),first=date.slice(0,7)+'-01',last=date.slice(0,7)+'-'+String(lastDay).padStart(2,'0'),from=w.start&&w.start>first?w.start:first,to=w.endDate&&w.endDate<last?w.endDate:last,eligibleDays=from<=to?(Date.UTC(+to.slice(0,4),+to.slice(5,7)-1,+to.slice(8,10))-Date.UTC(+from.slice(0,4),+from.slice(5,7)-1,+from.slice(8,10)))/86400000+1:0,other=db.ops.filter(x=>x.worker===operationWorkerId&&x.type==='absence'&&x.id!==id&&operationMonth(x)===date.slice(0,7)).reduce((a,x)=>a+(Number(x.days)||0),0);if(date<from||date>to||other+Number(f.days.value)>eligibleDays){alert('الغياب خارج فترة خدمة العامل أو يتجاوز أيام استحقاقه بالشهر');return}}if(amount<0||!Number.isFinite(amount)){alert('المبلغ غير صحيح');return}
+  const operation={...(existing||{id:crypto.randomUUID(),worker:operationWorkerId,type}),
     date,amount,meal:type==='safri'?f.meal.value.trim():'',note:f.note.value,
     days:type==='absence'?+f.days.value:orders?.count??count,manual:type==='absence'?f.querySelector('#manual').checked:false};
   if(type==='absence'&&!workerForDate?.delivery)operation.payrollMonth=date.slice(0,7);
@@ -769,7 +783,7 @@ async function saveOp(e,type,id){e.preventDefault();let f=e.target,year=+f.year.
     operation.orderBreakdown=orders.breakdown;
     delete operation.rate;
   }
-  const worker=db.workers.find(w=>w.id===selected);
+  const worker=db.workers.find(w=>w.id===operationWorkerId);
   let workers=db.workers;
   if(type==='paid'&&!existing&&f.elements.withholdCarried?.checked){
     if(!worker||date.slice(0,7)!==period){alert('اختَر تاريخ صرف ضمن دورة الرواتب المحددة لاستقطاع القسط.');return;}
