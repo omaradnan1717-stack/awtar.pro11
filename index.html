@@ -588,7 +588,83 @@ function openLogPaidSlip(id){
   slip.head.slice(1).map(line=>'<p>'+esc(line)+'</p>').join('')+
   '<p class="muted">'+esc(slip.note)+'</p><h3>الحركات المسجّلة</h3><ul>'+
   slip.operations.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul></div>'+
-  '<button type="button" class="no-print" onclick="printStatement()">طباعة / حفظ PDF</button>');
+  '<div class="actions no-print"><button type="button" onclick="printStatement()">طباعة / حفظ PDF</button></div>');
+ addPaidSlipImageShare();
+}
+function addPaidSlipImageShare(){
+ const sheet=$('statementSheet');
+ const actions=sheet?.nextElementSibling;
+ if(!actions?.classList.contains('actions'))return;
+ const button=document.createElement('button');
+ button.type='button';
+ button.className='primary';
+ button.textContent='إرسال صورة الكشف عبر واتساب';
+ button.onclick=()=>sharePaidSlipImage(sheet,button);
+ actions.prepend(button);
+}
+async function sharePaidSlipImage(sheet,button){
+ button.disabled=true;
+ try{
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d');
+  const width=960,padding=48,lineHeight=46;
+  const lines=[];
+  const sections=sheet.querySelectorAll('h2,h3,p,li,tr');
+  const heading='700 36px system-ui, sans-serif';
+  const body='30px system-ui, sans-serif';
+  for(const section of sections){
+   const value=section.tagName==='TR'
+    ?Array.from(section.cells,cell=>cell.textContent.trim()).join(' · ')
+    :section.textContent.trim();
+   const font=/^H[23]$/.test(section.tagName)?heading:body;
+   ctx.font=font;
+   let line='';
+   for(const word of value.split(/\s+/)){
+    const next=line?line+' '+word:word;
+    if(line&&ctx.measureText(next).width>width-2*padding){
+     lines.push({line,font});
+     line=word;
+    }else line=next;
+   }
+   if(line)lines.push({line,font});
+  }
+  canvas.width=width;
+  canvas.height=2*padding+lineHeight*(lines.length+1);
+  ctx.fillStyle='#fff';
+  ctx.fillRect(0,0,width,canvas.height);
+  ctx.fillStyle='#162c55';
+  ctx.direction='rtl';
+  ctx.textAlign='right';
+  ctx.textBaseline='middle';
+  ctx.font=heading;
+  ctx.fillText(db.config.business||'مطعم وكافيه أوتار',width-padding,padding+lineHeight/2,width-2*padding);
+  lines.forEach(({line,font},index)=>{
+   ctx.font=font;
+   ctx.fillText(line,width-padding,padding+lineHeight*(index+1.5),width-2*padding);
+  });
+  const png=canvas.toDataURL('image/png');
+  const filename='كشف-راتب.png';
+  const bytes=Uint8Array.from(atob(png.split(',')[1]),character=>character.charCodeAt(0));
+  const file=new File([bytes],filename,{type:'image/png'});
+  const shareData={files:[file]};
+  if(navigator.share&&navigator.canShare?.(shareData)){
+   try{await navigator.share(shareData);return;}
+   catch(error){if(error.name==='AbortError')return;}
+  }
+  const link=document.createElement('a');
+  link.href=png;
+  link.download=filename;
+  const status=document.createElement('p');
+  status.className='no-print';
+  status.setAttribute('role','status');
+  status.textContent='احفظ الصورة وارفقها بمحادثة العامل على واتساب. ';
+  link.textContent='تنزيل صورة الكشف';
+  status.append(link);
+  button.parentElement.querySelector('[role="status"]')?.remove();
+  button.parentElement.append(status);
+ }catch(error){
+  alert('تعذّر إنشاء صورة كشف الراتب. تقدر تستخدم طباعة / حفظ PDF.');
+ }finally{button.disabled=false;}
 }
 function logView(){
  const ops=db.ops.filter(o=>operationMonth(o)===period);
@@ -1237,6 +1313,11 @@ function foldWorkerPaidSlipResults(){
   summary.textContent=fold.open?'طي أسماء العمال والكشوف':'عرض أسماء العمال والكشوف';
  });
 }
+const originalOpenWorkerPaidSlip=openWorkerPaidSlip;
+openWorkerPaidSlip=function(id,showCorrected){
+ originalOpenWorkerPaidSlip(id,showCorrected);
+ if(unlocked&&db.ops.some(o=>o.id===id&&isArchivedWorkerPayout(o)))addPaidSlipImageShare();
+};
 const expenseOriginalRender=render;
 render=function(){expenseOriginalRender();if(unlocked&&tab==='salaries'){
  const month=closedWorkerMonthSelection;
