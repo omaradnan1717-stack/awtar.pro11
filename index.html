@@ -1153,7 +1153,12 @@ function drawPaidExpense(){
  $('paidExpenseResult').innerHTML='<div class="big"><small>المبلغ المتبقي للترحيل</small><strong>'+fmt(total)+'</strong></div>'+
   '<button class="primary" onclick="transferPaidExpense()" '+(rows.length?'':'disabled')+'>ترحيل إلى المصروفات</button> '+
   '<button onclick="copyPaidExpense()" '+(rows.length?'':'disabled')+'>نسخ المبلغ المتبقي</button>'+
-  rows.map(o=>'<div class="item between"><span>'+esc(workers.find(w=>w.id===o.worker)?.name||'عامل غير موجود')+'</span><strong>'+fmt(o.amount)+'</strong></div>').join('');
+  rows.map(o=>{
+   const workerName=o.payrollName||workers.find(w=>w.id===o.worker)?.name||'عامل غير موجود';
+   const slipButton=isArchivedWorkerPayout(o)?'<button type="button"'+paidSlipAttr(o.id)+'>فتح كشف الراتب</button>':'';
+   return '<div class="item between"><div><span>'+esc(workerName)+'</span><div class="muted">'+
+    esc(names[o.type])+'</div>'+slipButton+'</div><strong><bdi>'+fmt(o.amount)+'</bdi></strong></div>';
+  }).join('');
 }
 async function copyPaidExpense(){
  const date=$('paidExpenseDate').value,group=$('paidExpenseGroup').value;
