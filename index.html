@@ -419,8 +419,9 @@ function courierHistoryModel(id,month){
  const mixed=all.some(ordinary)||Boolean(workerCloseRecord(month)?.rows.some(r=>String(r.worker)===String(id)))||!worker?.delivery;
  const ops=all.filter(o=>!ordinary(o)&&(!mixed||explicit(o)));
  const orders=ops.filter(o=>o.type==='orders');
+ const unclassifiedSafri=all.filter(o=>o.type==='safri'&&!ops.includes(o));
  const sum=type=>ops.filter(o=>o.type===type).reduce((a,o)=>a+(Number(o.amount)||0),0);
- return {name:worker?.name||ops.find(o=>o.payrollName)?.payrollName||'حساب دلفري غير متوفر',mixed,ops,orders,paid:sum('paid'),fee:sum('deliveryFee'),advance:sum('advance'),orderAmount:sum('orders'),count:orders.reduce((a,o)=>a+(Number(o.days)||0),0)};
+ return {name:worker?.name||ops.find(o=>o.payrollName)?.payrollName||'حساب دلفري غير متوفر',mixed,ops,orders,unclassifiedSafri,safri:sum('safri'),paid:sum('paid'),fee:sum('deliveryFee'),advance:sum('advance'),orderAmount:sum('orders'),count:orders.reduce((a,o)=>a+(Number(o.days)||0),0)};
 }
 function courierHistoryOrderDetails(o){
  const parts=Array.isArray(o.orderBreakdown)?o.orderBreakdown.map((p,index)=>({p,index})).filter(({p})=>Number(p.rate)>0&&Number.isSafeInteger(Number(p.count))&&Number(p.count)>0):[];
@@ -428,6 +429,19 @@ function courierHistoryOrderDetails(o){
  (validCourierPhoto(p.photo)?' <button type="button" class="smallbtn no-print" data-op="'+esc(o.id)+'" data-index="'+index+'" onclick="viewCourierOrderPhoto(this.dataset.op,Number(this.dataset.index))">📷 عرض صورة الطلب</button>':' <span class="muted">بدون صورة محفوظة</span>')+'</li>').join('')+'</ol>';
  if(Number(o.rate)>0&&Number(o.days)>0)return '<p class="muted">سجل قديم مجمّع: '+esc(o.days)+' طلب × <bdi>'+fmt(o.rate)+'</bdi>. تفاصيل الوصل الفردي غير محفوظة.</p>';
  return '<p class="muted">المجموع فقط محفوظ؛ تفاصيل كل وصل غير متوفرة.</p>';
+}
+function validHistorySafriPhoto(value){return typeof value==='string'&&/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value);}
+function courierHistorySafriDetails(o){
+ return '<div class="muted">'+esc(o.meal||'وجبة')+'</div>'+
+ (validHistorySafriPhoto(o.receipt)?'<button type="button" class="smallbtn no-print" data-op="'+esc(o.id)+'" onclick="viewCourierSafriPhoto(this.dataset.op)">📷 عرض صورة السفري</button>':'<span class="muted">ماكو صورة محفوظة لهذا السفري</span>');
+}
+function viewCourierSafriPhoto(id){
+ if(!unlocked||document.body.inert)return;
+ const op=db.ops.find(o=>String(o.id)===String(id)&&o.type==='safri');
+ if(!validHistorySafriPhoto(op?.receipt))return alert('ماكو صورة محفوظة لهذا السفري');
+ const root=document.createElement('div');root.className='overlay';root.style.zIndex='100002';root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-label','صورة وصل السفري');
+ root.innerHTML='<div class="modal" dir="rtl"><div class="between"><h2>صورة وصل السفري</h2><button type="button">إغلاق ×</button></div><p>'+esc(op.meal||'وجبة')+' · <bdi>'+esc(dateDMY(op.date))+'</bdi> · <bdi>'+fmt(op.amount)+'</bdi></p><img alt="صورة وصل السفري" style="width:100%;height:auto;object-fit:contain"></div>';
+ root.querySelector('img').src=op.receipt;const previous=document.activeElement;const close=()=>{root.remove();if(previous?.isConnected)previous.focus();};root.querySelector('button').onclick=close;root.onclick=e=>{if(e.target===root)close();};root.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};document.body.append(root);root.querySelector('button').focus();
 }
 function openCourierHistory(id,month,fromReport=false){
  if(!unlocked||document.body.inert)return;
@@ -437,12 +451,13 @@ function openCourierHistory(id,month,fromReport=false){
  const controls='<div class="between no-print"><h2>كشف حساب الدلفري</h2>'+back+'</div><label for="courierHistoryMonth">شهر الحساب</label><input id="courierHistoryMonth" type="month" value="'+esc(selectedMonth)+'" data-worker="'+esc(id)+'" data-report="'+(fromReport?'1':'0')+'" onchange="if(this.value)openCourierHistory(this.dataset.worker,this.value,this.dataset.report===\'1\')">';
  if(!data){modal(controls+'<p class="muted">لا يوجد حساب دلفري يمكن تحديده لهذا الشهر.</p>');return;}
  const ordered=data.ops.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
- const rows=ordered.map(o=>'<div class="item"><div class="between"><strong>'+esc(names[o.type]||o.type)+'</strong><strong><bdi>'+fmt(o.amount)+'</bdi></strong></div><div class="muted"><bdi>'+esc(dateDMY(o.date))+'</bdi>'+(o.type==='paid'&&o.deliverySettlement===true?' · تسوية مسجّلة':'')+(o.closedWithoutPayment?' · مغلق بدون صرف':'')+(o.type==='orders'?' · '+esc(o.days||0)+' طلب':'')+'</div>'+(o.note?'<p>'+esc(o.note)+'</p>':'')+(o.type==='orders'?courierHistoryOrderDetails(o):'')+'</div>').join('');
+ const rows=ordered.map(o=>'<div class="item"><div class="between"><strong>'+esc(names[o.type]||o.type)+'</strong><strong><bdi>'+fmt(o.amount)+'</bdi></strong></div><div class="muted"><bdi>'+esc(dateDMY(o.date))+'</bdi>'+(o.type==='paid'&&o.deliverySettlement===true?' · تسوية مسجّلة':'')+(o.closedWithoutPayment?' · مغلق بدون صرف':'')+(o.type==='orders'?' · '+esc(o.days||0)+' طلب':'')+'</div>'+(o.note?'<p>'+esc(o.note)+'</p>':'')+(o.type==='orders'?courierHistoryOrderDetails(o):o.type==='safri'?courierHistorySafriDetails(o):'')+'</div>').join('');
  modal(controls+'<div class="statement-sheet" id="statementSheet" dir="rtl"><h2>'+esc(data.name)+'</h2><p>شهر <bdi>'+esc(selectedMonth.slice(5)+'/'+selectedMonth.slice(0,4))+'</bdi> · كل الحركات المسجّلة حتى بعد تسوية الراتب</p>'+
- '<div class="grid">'+('<div class="metric"><small>عدد الطلبات</small><strong>'+esc(data.count)+'</strong></div>')+card('مبلغ الطلبات المسجّل',data.orderAmount)+card('الراتب المصروف',data.paid)+card('السلف',data.advance)+card('النسبة المستقطعة',data.fee)+'</div>'+
+ '<div class="grid">'+('<div class="metric"><small>عدد الطلبات</small><strong>'+esc(data.count)+'</strong></div>')+card('مبلغ الطلبات المسجّل',data.orderAmount)+card('الراتب المصروف',data.paid)+card('السلف',data.advance)+card('السفري (أكل)',data.safri)+card('النسبة المستقطعة',data.fee)+'</div>'+
  (data.mixed?'<p class="muted">حساب تغيّرت صفته أو توجد حركات عمال؛ تعرض هنا حركات الدلفري الواضحة فقط، لا يُعتمد مجموعها كراتب كامل.</p>':'')+
  '<h3>الطلبات والحركات بالتاريخ</h3>'+(rows||'<p>ماكو حركات مسجّلة لهذا الشهر.</p>')+
- '<p class="muted">كشف للعرض فقط حسب السجل الحالي، وليس إثباتاً لاستلام الطلب. صور الطلبات تظهر إذا أُرفقت بالوصل عند التسجيل؛ الصور القديمة غير المحفوظة لا يمكن استرجاعها. لا يغيّر الحساب أو الصرف.</p></div><div class="actions no-print"><button type="button" class="primary" onclick="printStatement()">طباعة / حفظ PDF</button></div>');
+ (data.unclassifiedSafri.length?'<h3>سفري يحتاج تحديد الحساب (خارج المجموع)</h3>'+data.unclassifiedSafri.map(o=>'<div class="item"><bdi>'+esc(dateDMY(o.date))+'</bdi> · <bdi>'+fmt(o.amount)+'</bdi>'+courierHistorySafriDetails(o)+'</div>').join(''):'')+
+ '<p class="muted">كشف للعرض فقط حسب السجل الحالي، وليس إثباتاً لاستلام الطلب. صور الطلبات والسفري المحفوظة تظهر بجانب حركاتها. الصور غير المحفوظة لا يمكن استرجاعها. لا يغيّر الحساب أو الصرف.</p></div><div class="actions no-print"><button type="button" class="primary" onclick="printStatement()">طباعة / حفظ PDF</button></div>');
 }
 
 function openCourierMonthlyReport(month){
