@@ -423,8 +423,9 @@ function courierHistoryModel(id,month){
  return {name:worker?.name||ops.find(o=>o.payrollName)?.payrollName||'حساب دلفري غير متوفر',mixed,ops,orders,paid:sum('paid'),fee:sum('deliveryFee'),advance:sum('advance'),orderAmount:sum('orders'),count:orders.reduce((a,o)=>a+(Number(o.days)||0),0)};
 }
 function courierHistoryOrderDetails(o){
- const parts=Array.isArray(o.orderBreakdown)?o.orderBreakdown.filter(p=>Number(p.rate)>0&&Number.isSafeInteger(Number(p.count))&&Number(p.count)>0):[];
- if(parts.length)return '<ol style="margin:8px 0;padding-inline-start:24px">'+parts.map(p=>'<li><bdi>'+fmt(p.rate)+'</bdi>'+(Number(p.count)>1?' × '+esc(p.count)+' طلب':' · طلب واحد')+'</li>').join('')+'</ol>';
+ const parts=Array.isArray(o.orderBreakdown)?o.orderBreakdown.map((p,index)=>({p,index})).filter(({p})=>Number(p.rate)>0&&Number.isSafeInteger(Number(p.count))&&Number(p.count)>0):[];
+ if(parts.length)return '<ol style="margin:8px 0;padding-inline-start:24px">'+parts.map(({p,index})=>'<li><bdi>'+fmt(p.rate)+'</bdi>'+(Number(p.count)>1?' × '+esc(p.count)+' طلب':' · طلب واحد')+
+ (validCourierPhoto(p.photo)?' <button type="button" class="smallbtn no-print" data-op="'+esc(o.id)+'" data-index="'+index+'" onclick="viewCourierOrderPhoto(this.dataset.op,Number(this.dataset.index))">📷 عرض صورة الطلب</button>':' <span class="muted">بدون صورة محفوظة</span>')+'</li>').join('')+'</ol>';
  if(Number(o.rate)>0&&Number(o.days)>0)return '<p class="muted">سجل قديم مجمّع: '+esc(o.days)+' طلب × <bdi>'+fmt(o.rate)+'</bdi>. تفاصيل الوصل الفردي غير محفوظة.</p>';
  return '<p class="muted">المجموع فقط محفوظ؛ تفاصيل كل وصل غير متوفرة.</p>';
 }
@@ -441,7 +442,7 @@ function openCourierHistory(id,month,fromReport=false){
  '<div class="grid">'+('<div class="metric"><small>عدد الطلبات</small><strong>'+esc(data.count)+'</strong></div>')+card('مبلغ الطلبات المسجّل',data.orderAmount)+card('الراتب المصروف',data.paid)+card('السلف',data.advance)+card('النسبة المستقطعة',data.fee)+'</div>'+
  (data.mixed?'<p class="muted">حساب تغيّرت صفته أو توجد حركات عمال؛ تعرض هنا حركات الدلفري الواضحة فقط، لا يُعتمد مجموعها كراتب كامل.</p>':'')+
  '<h3>الطلبات والحركات بالتاريخ</h3>'+(rows||'<p>ماكو حركات مسجّلة لهذا الشهر.</p>')+
- '<p class="muted">كشف للعرض فقط حسب السجل الحالي، وليس إثباتاً لاستلام الطلب. أرقام وصور وصولات الطلبات القديمة غير متاحة إذا لم تُحفظ أصلاً. لا يغيّر الحساب أو الصرف.</p></div><div class="actions no-print"><button type="button" class="primary" onclick="printStatement()">طباعة / حفظ PDF</button></div>');
+ '<p class="muted">كشف للعرض فقط حسب السجل الحالي، وليس إثباتاً لاستلام الطلب. صور الطلبات تظهر إذا أُرفقت بالوصل عند التسجيل؛ الصور القديمة غير المحفوظة لا يمكن استرجاعها. لا يغيّر الحساب أو الصرف.</p></div><div class="actions no-print"><button type="button" class="primary" onclick="printStatement()">طباعة / حفظ PDF</button></div>');
 }
 
 function openCourierMonthlyReport(month){
@@ -753,14 +754,61 @@ function todayISO(){if(tab!=='delivery')return payrollBaghdadDay();const d=new D
 const orderRates=Array.from({length:10},(_,i)=>500+i*500);
 function orderFields(operation){
   const entries=operation.orderBreakdown||(operation.rate?[{rate:operation.rate,count:operation.days}]:[]);
-  return '<p class="muted">اكتب مبلغ كل وصل واضغط إضافة؛ العدد والمجموع ينحسبن تلقائياً.</p>'+
+  return '<p class="muted">اكتب مبلغ كل وصل واضغط إضافة، ثم أرفق صورته من الكاميرا أو الاستوديو. العدد والمجموع ينحسبن تلقائياً.</p>'+
     '<label for="deliveryReceiptAmount">مبلغ الوصل بالدينار</label><input id="deliveryReceiptAmount" type="text" inputmode="numeric" autocomplete="off" placeholder="مثال: 2,500" oninput="this.setCustomValidity(this.value.trim()?\'اضغط إضافة الوصل أولاً\':\'\')" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addDeliveryReceipt(this.form)}">'+
     '<button type="button" onclick="addDeliveryReceipt(this.form)">إضافة الوصل +</button><p data-order-status role="status"></p>'+
-    '<div data-order-receipts>'+entries.map(entry=>deliveryReceiptRow(Number(entry.rate),Number(entry.count))).join('')+'</div>'+
+    '<div data-order-receipts>'+entries.map(entry=>deliveryReceiptRow(Number(entry.rate),Number(entry.count),entry.photo)).join('')+'</div>'+
     '<label for="orderCount">إجمالي عدد الطلبات</label><input id="orderCount" name="orderCount" type="number" readonly value="'+esc(operation.days??0)+'">';
 }
-function deliveryReceiptRow(rate,count){
-  return '<div class="item between" data-order-receipt><span>'+fmt(rate)+(count===1?' — وصل واحد':' × '+count+' طلب (سجل سابق)')+'</span><input type="hidden" data-order-rate="'+rate+'" value="'+count+'"><button type="button" class="danger smallbtn" onclick="const f=this.form;this.closest(\'[data-order-receipt]\').remove();updateOrderTotals(f)">حذف</button></div>';
+
+function validCourierPhoto(value){return typeof value==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value);}
+function courierReceiptPhotoControls(photo){
+ const value=validCourierPhoto(photo)?photo:'';
+ return '<div style="width:100%;margin-top:8px"><input hidden type="file" accept="image/*" data-order-gallery onchange="readCourierOrderPhoto(this)"><input hidden type="file" accept="image/*" capture="environment" data-order-camera onchange="readCourierOrderPhoto(this)">'+
+ '<input type="hidden" data-order-photo value="'+esc(value)+'">'+
+ '<div class="actions"><button type="button" class="smallbtn" onclick="this.closest(\'[data-order-receipt]\').querySelector(\'[data-order-camera]\').click()">📷 تصوير الطلب</button>'+
+ '<button type="button" class="smallbtn" onclick="this.closest(\'[data-order-receipt]\').querySelector(\'[data-order-gallery]\').click()">من الصور</button>'+
+ '<button type="button" class="smallbtn" onclick="clearCourierReceiptPhoto(this)">إزالة الصورة</button></div>'+
+ '<p data-order-photo-status role="status">'+(value?'الصورة مرفقة':'لا توجد صورة')+'</p><div data-order-photo-preview>'+(value?'<img alt="صورة الطلب" src="'+esc(value)+'" style="width:100%;max-width:220px;max-height:220px;object-fit:contain">':'')+'</div></div>';
+}
+function deliveryReceiptRow(rate,count,photo){
+ return '<div class="item" data-order-receipt><div class="between"><span>'+fmt(rate)+(count===1?' — وصل واحد':' × '+count+' طلب (سجل سابق)')+'</span><input type="hidden" data-order-rate="'+rate+'" value="'+count+'"><button type="button" class="danger smallbtn" onclick="const f=this.form;this.closest(\'[data-order-receipt]\').remove();updateOrderTotals(f)">حذف</button></div>'+
+ (count===1?courierReceiptPhotoControls(photo):'<p class="muted">سجل مجمّع؛ لا يمكن تحديد صورة طلب فردي.</p>')+'</div>';
+}
+function clearCourierReceiptPhoto(button){
+ const row=button.closest('[data-order-receipt]'); if(row.dataset.photoLoading)return;
+ row.querySelector('[data-order-photo]').value='';
+ row.querySelector('[data-order-photo-preview]').replaceChildren();
+ row.querySelector('[data-order-photo-status]').textContent='لا توجد صورة';
+}
+async function readCourierOrderPhoto(input){
+ const row=input.closest('[data-order-receipt]'),form=input.form,file=input.files?.[0];input.value='';
+ if(!row||!form||!file||row.dataset.photoLoading)return;
+ const status=row.querySelector('[data-order-photo-status]');if(file.type&&!file.type.startsWith('image/')){status.textContent='اختر صورة للوصل';return;}
+ row.dataset.photoLoading='1';status.textContent='جارٍ تجهيز الصورة…';
+ const url=URL.createObjectURL(file);
+ try{
+  const im=new Image();await new Promise((ok,fail)=>{im.onload=ok;im.onerror=fail;im.src=url;});
+  const scale=Math.min(1,1800/Math.max(im.naturalWidth,im.naturalHeight));
+  const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(im.naturalWidth*scale));cv.height=Math.max(1,Math.round(im.naturalHeight*scale));
+  const cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(im,0,0,cv.width,cv.height);
+  let photo=cv.toDataURL('image/jpeg',.86);
+  for(const q of [.78,.72,.64]){if(photo.length<=480000)break;photo=cv.toDataURL('image/jpeg',q);}
+  if(!validCourierPhoto(photo))throw Error('image');
+  if(row.isConnected&&form.isConnected){
+   row.querySelector('[data-order-photo]').value=photo;
+   const pic=document.createElement('img');pic.src=photo;pic.alt='صورة الطلب';pic.style='width:100%;max-width:220px;max-height:220px;object-fit:contain';
+   row.querySelector('[data-order-photo-preview]').replaceChildren(pic);status.textContent='تم إرفاق الصورة؛ اضغط حفظ العملية.';
+  }
+ }catch(e){if(row.isConnected)status.textContent='تعذر فتح الصورة؛ حاول مرة ثانية. الصورة السابقة لم تتغير.';}
+ finally{URL.revokeObjectURL(url);delete row.dataset.photoLoading;}
+}
+function viewCourierOrderPhoto(id,index){
+ if(!unlocked||document.body.inert)return;
+ const op=db.ops.find(o=>String(o.id)===String(id)&&o.type==='orders'),photo=op?.orderBreakdown?.[index]?.photo;if(!validCourierPhoto(photo))return alert('ماكو صورة محفوظة لهذا الطلب');
+ const root=document.createElement('div');root.className='overlay';root.style.zIndex='100002';root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-label','صورة الطلب');
+ root.innerHTML='<div class="modal" dir="rtl"><div class="between"><h2>صورة الطلب</h2><button type="button">إغلاق ×</button></div><p><bdi>'+esc(dateDMY(op.date))+'</bdi> · <bdi>'+fmt(op.orderBreakdown[index].rate)+'</bdi></p><img alt="صورة وصل الطلب" style="width:100%;height:auto;object-fit:contain"><p class="muted">كبّر الصورة من الهاتف لمراجعة الوصل.</p></div>';
+ root.querySelector('img').src=photo;const previous=document.activeElement;const close=()=>{root.remove();if(previous?.isConnected)previous.focus();};root.querySelector('button').onclick=close;root.onclick=e=>{if(e.target===root)close();};root.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();close();}};document.body.append(root);root.querySelector('button').focus();
 }
 function parseDeliveryReceipt(value){
   const text=String(value).trim().replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
@@ -779,9 +827,10 @@ function addDeliveryReceipt(form){
   }catch(error){status.textContent=error.message;}
 }
 function orderTotals(form){
-  const breakdown=Array.from(form.querySelectorAll('[data-order-rate]'),input=>({
-    rate:Number(input.dataset.orderRate),count:Number(input.value)
-  })).filter(entry=>entry.count!==0);
+  const breakdown=Array.from(form.querySelectorAll('[data-order-rate]'),input=>{
+    const rate=Number(input.dataset.orderRate),count=Number(input.value),photo=input.closest('[data-order-receipt]')?.querySelector('[data-order-photo]')?.value;
+    return {rate,count,...(count===1&&validCourierPhoto(photo)?{photo}:{})};
+  }).filter(entry=>entry.count!==0);
   const count=breakdown.reduce((total,entry)=>total+entry.count,0);
   const amount=breakdown.reduce((total,entry)=>total+entry.count*entry.rate,0);
   return {breakdown,count,amount};
@@ -948,6 +997,7 @@ async function saveOp(e,type,id){e.preventDefault();let f=e.target;
   const existing=db.ops.find(x=>x.id===id&&x.worker===operationWorkerId&&x.type===type);
   if(id&&!existing)return;
   const calculated=type==='deliveryFee';
+  if(type==='orders'&&f.querySelector('[data-photo-loading]'))return alert('انتظر تجهيز صورة الوصل قبل الحفظ.');
   const orders=type==='orders'?orderTotals(f):null;
   if(orders){
     const valid=orders.breakdown.every(({rate,count})=>
