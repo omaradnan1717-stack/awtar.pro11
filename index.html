@@ -49,7 +49,28 @@ input[type=checkbox]{accent-color:#1455e8}
 @media(prefers-reduced-motion:reduce){#awtar-opening,#awtar-opening *{animation:none!important;transition:none!important}#awtar-opening .opening-mark::after{display:none}}
 @media print{#awtar-opening{display:none!important}}
 </style>
-</head><body><div id="awtar-opening" role="dialog" aria-modal="true" aria-labelledby="awtar-opening-title" dir="rtl" style="--opening-bg:#081326;--opening-glow:#243c65">
+<style id="awtar-worker-grid-v1">
+.worker-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;align-items:stretch}
+.worker-grid>.empty{grid-column:1/-1}
+.worker-card{display:flex;flex-direction:column;min-width:0;gap:9px;padding:11px 9px;border:1px solid #d8e5f8;border-radius:16px;background:#fff;box-shadow:0 3px 9px #1c438b0a;text-align:center}
+.worker-card-header{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0;position:relative}
+.worker-card-header .pill{position:absolute;inset-block-start:0;inset-inline-start:0;line-height:1.2;padding:4px 7px;font-weight:700;background:#edf4ff;color:#164ba8}
+.worker-card-header .worker-list-photo,.worker-photo-placeholder{width:55px;height:55px;border-radius:50%;object-fit:cover;flex:none}
+.worker-photo-placeholder{display:grid;place-items:center;background:#eaf1ff;color:#1455a0;border:1px solid #d6e4fa}
+.worker-photo-placeholder svg{width:28px;height:28px}
+.worker-card-name{font-size:15px;line-height:1.45;overflow-wrap:anywhere;max-width:100%;margin:0;color:#17315c}
+.worker-card .worker-detail{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.worker-card .worker-list-payroll{margin:0;background:#edf4ff;border:1px solid #e0ebfc;border-radius:11px;padding:8px 5px;display:flex;flex-direction:column;gap:3px;min-width:0;color:#244876;text-align:center;font-size:12px;line-height:1.4}
+.worker-card .worker-list-payroll strong{font-size:16px;color:#172e58;overflow-wrap:anywhere;line-height:1.4}
+.worker-card .worker-list-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin: auto 0 0;min-width:0;align-items:stretch}
+.worker-card .worker-list-actions button,.worker-card .worker-list-actions .worker-call{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;width:100%;padding:7px 4px;text-align:center;font-family:inherit;font-size:12px;font-weight:700;line-height:1.35;white-space:normal;overflow-wrap:anywhere;border-radius:10px}
+.worker-card .worker-open-account,.worker-card .worker-history,.worker-card--delivery .worker-call,.worker-card--former .worker-call{grid-column:1/-1}
+.worker-card .worker-open-account{background:linear-gradient(120deg,#144de1,#167eea);color:#fff}
+.worker-card--former{background:#f9fbff}
+@media(min-width:690px){.worker-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.worker-card{padding:15px 13px}.worker-card-header .worker-list-photo,.worker-photo-placeholder{width:66px;height:66px}.worker-card .worker-list-actions button,.worker-card .worker-list-actions .worker-call{font-size:14px}}
+@media(max-width:350px){.worker-grid{gap:7px}.worker-card{padding:9px 6px}.worker-card-header .worker-list-photo,.worker-photo-placeholder{width:46px;height:46px}.worker-card-header .pill{font-size:10px;padding:4px 5px}.worker-card .worker-list-actions{grid-template-columns:minmax(0,1fr)}}
+@media print{.worker-grid{display:block}.worker-card{break-inside:avoid;margin-bottom:9px;box-shadow:none}.worker-card .worker-list-actions{display:none!important}}
+</style></head><body><div id="awtar-opening" role="dialog" aria-modal="true" aria-labelledby="awtar-opening-title" dir="rtl" style="--opening-bg:#081326;--opening-glow:#243c65">
   <div class="opening-brand">
     <div class="opening-mark"><img src="./awtar-payroll-icon.png" alt="" fetchpriority="high"></div>
     <h2 id="awtar-opening-title" class="opening-title">أوتار</h2>
@@ -78,7 +99,7 @@ input[type=checkbox]{accent-color:#1455e8}
   skip.addEventListener('click',close);
   document.addEventListener('keydown',openingKeys);
 })();
-</script><header><h1>AWTAR STAFF PRO</h1><p>إدارة موظفي مطعم وكافيه أوتار</p><div class="update-row no-print"><button type="button" id="awtar-update-button" onclick="updateAwtarApp(this)">↻ تحديث البرنامج</button><span id="awtar-update-status" role="status" aria-live="polite">AWTAR · شبكة القوائم</span></div><div class="grid" id="summary"></div></header><nav class="tabs" id="tabs" aria-label="قوائم رواتب أوتار"></nav><main class="wrap" id="main"></main><div id="modalroot"></div><script src="./payroll-close.js?v=20261202-prior-payroll-totals"></script><script>
+</script><header><h1>AWTAR STAFF PRO</h1><p>إدارة موظفي مطعم وكافيه أوتار</p><div class="update-row no-print"><button type="button" id="awtar-update-button" onclick="updateAwtarApp(this)">↻ تحديث البرنامج</button><span id="awtar-update-status" role="status" aria-live="polite">AWTAR · شبكة القوائم والعمال</span></div><div class="grid" id="summary"></div></header><nav class="tabs" id="tabs" aria-label="قوائم رواتب أوتار"></nav><main class="wrap" id="main"></main><div id="modalroot"></div><script src="./payroll-close.js?v=20261202-prior-payroll-totals"></script><script>
 const KEY='awtar_staff_pro_v4';
 let db, storage, revision, pendingSave=Promise.resolve();
 
@@ -520,8 +541,8 @@ function workersView(){
   return `<section class="panel"><div class="between"><h2>${delivery?'سجل الدلفري':'سجل العمال'}</h2><button class="primary" onclick="editWorker()">${delivery?'+ إضافة عامل دلفري':'+ إضافة عامل'}</button></div>
     <button type="button" class="primary" style="width:100%;margin:12px 0;padding:17px" onclick="preparePayrollStatements()">إرسال كشوفات للجميع · واتساب</button><button class="primary" onclick="openGroupAdjustment()">خصم أو إكرامية جماعية</button>${delivery?'<p><button type="button" class="primary" onclick="openCourierMonthlyReport()">كشف رواتب الدلفري الشهري</button></p>':monthPicker()}<label for="search">بحث عن عامل</label>
     <input type="search" placeholder="اكتب اسم العامل أو رقمه" id="search" value="${esc(workerSearch[tab])}" oninput="filterWorkers()">
-    <div id="workerlist" aria-live="polite">${workerList(false)}</div>
-  </section><section class="panel"><h3>العمال المنتهية خدماتهم</h3><div id="formerWorkerList" aria-live="polite">${workerList(true)}</div></section>`;
+    <div id="workerlist" class="worker-grid" aria-live="polite">${workerList(false)}</div>
+  </section><section class="panel"><h3>العمال المنتهية خدماتهم</h3><div id="formerWorkerList" class="worker-grid" aria-live="polite">${workerList(true)}</div></section>`;
 }
 function normalizeWorkerName(name){
   return String(name ?? '').toLowerCase().replace(/[\u064B-\u065F\u0670ـ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').trim().replace(/\s+/g,' ');
@@ -540,16 +561,19 @@ function workerList(former){
     const message=query?'ماكو عامل يطابق البحث':former?'لا يوجد':(tab==='delivery'?'لا يوجد عمال دلفري. أضف أول عامل.':'لا يوجد عمال. أضف أول عامل.');
     return `<div class="empty">${message}</div>`;
   }
-  return workers.map(w=>`<div class="item between"><div><strong><bdi class="pill">${employeeNumber(w)}</bdi> ${esc(w.name)}</strong>
-    <div class="muted">${former?'تاريخ الإنهاء: '+esc(dateDMY(w.endDate)):esc(w.job||'عامل')+(w.delivery?(fixedDeliverySalary(w)?' · راتب شهري ثابت '+fmt(w.salary):' · الحساب حسب الطلبات'):' · راتب شهري '+fmt(w.salary))}</div>
-    <div class="worker-list-payroll">${deliveryByOrders(w)?'صافي الراتب للدورة الحالية':w.delivery?'صافي الراتب لهذا الشهر':'باقي الراتب'} (<bdi>${period.slice(5,7)}/${period.slice(0,4)}</bdi>): <strong><bdi>${fmt(calc(w).remaining)}</bdi></strong></div>
-    </div><div class="worker-list-actions">
-      ${w.documents?.workerPhoto?`<img class="worker-list-photo" src="${esc(w.documents.workerPhoto)}" width="40" height="40" loading="lazy" alt="">`:''}
+  return workers.map(w=>`<article class="worker-card${w.delivery?' worker-card--delivery':''}${former?' worker-card--former':''}">
+    <div class="worker-card-header"><bdi class="pill">${employeeNumber(w)}</bdi>
+      ${w.documents?.workerPhoto?`<img class="worker-list-photo" src="${esc(w.documents.workerPhoto)}" width="55" height="55" loading="lazy" alt="">`:'<span class="worker-photo-placeholder" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></svg></span>'}
+      <strong class="worker-card-name">${esc(w.name)}</strong>
+      <div class="muted worker-detail">${former?'تاريخ الإنهاء: '+esc(dateDMY(w.endDate)):esc(w.job||'عامل')+(w.delivery?(fixedDeliverySalary(w)?' · راتب شهري ثابت '+fmt(w.salary):' · الحساب حسب الطلبات'):' · راتب شهري '+fmt(w.salary))}</div>
+    </div>
+    <div class="worker-list-payroll"><span>${deliveryByOrders(w)?'صافي الراتب للدورة الحالية':w.delivery?'صافي الراتب لهذا الشهر':'باقي الراتب'} (<bdi>${period.slice(5,7)}/${period.slice(0,4)}</bdi>)</span><strong><bdi>${fmt(calc(w).remaining)}</bdi></strong></div>
+    <div class="worker-list-actions">
       ${workerCallControl(w)}
-      ${tab==='delivery'?`<button type="button" data-worker="${esc(w.id)}" data-month="${esc(period)}" onclick="openCourierHistory(this.dataset.worker,this.dataset.month)">سجل الطلبات والرواتب</button>`:''}
+      ${tab==='delivery'?`<button class="worker-history" type="button" data-worker="${esc(w.id)}" data-month="${esc(period)}" onclick="openCourierHistory(this.dataset.worker,this.dataset.month)">سجل الطلبات والرواتب</button>`:''}
       ${tab==='workers' && !former ? `<button type="button" data-fast-safri-worker="${esc(w.id)}" onclick="openFastSafri(this)" aria-label="إضافة سفري لـ ${esc(w.name)}">+ سفري</button>` : ''}
-      <button onclick="selected='${w.id}';render();scrollTo(0,0)">${former?'فتح الملف':'فتح الحساب ←'}</button>
-    </div></div>`).join('');
+      <button class="worker-open-account" type="button" onclick="selected='${w.id}';render();scrollTo(0,0)">${former?'فتح الملف':'فتح الحساب ←'}</button>
+    </div></article>`).join('');
 }
 function filterWorkers(){
   workerSearch[tab]=$('search').value;
